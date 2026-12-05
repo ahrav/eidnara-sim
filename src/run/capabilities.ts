@@ -526,8 +526,8 @@ export function noteRequest(
 }
 
 /**
- * The model calls the daemon runs itself: the summarizer, the classifier, the researcher, and the
- * two stages of the memory reviewer. On Pi its model-execution backend starts a child `pi` from
+ * The model calls the daemon runs itself: the summarizer, the classifier, the researcher, the
+ * two stages of the memory reviewer, and the block-order judging. On Pi its model-execution backend starts a child `pi` from
  * the daemon's own Pi closure, with a private home and Pi's built-in model list, so the model
  * definition the arm writes (`piModelName`) stays outside it.
  */
@@ -536,6 +536,7 @@ const DAEMON_CALLERS: readonly string[] = [
     "memory_classifier",
     "context_researcher",
     ...REVIEWER_COMPONENTS,
+    "block_order_judging",
 ];
 
 /**

@@ -67,6 +67,7 @@ const VARIANT: VariantRecord = {
     memory_review: false,
     search_tip_read_while_lagging: false,
     review_selection_by_delivery: false,
+    block_order_judging: false,
     background_cache_points: "system-and-message",
     evidence: "test",
     sources: ["fixture.rs", "config.rs"],

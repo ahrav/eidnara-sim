@@ -1027,6 +1027,52 @@ touch ${escaped}
         return made;
     };
 
+    test("a session end waits until neither the summarizer nor the judging is live, settling the open jobs before each reading", async () => {
+        const calls: string[] = [];
+        const summarizer = [true, false, false];
+        const judging = [true, false];
+        const stack = new DaemonStack({ arm: "eidnara" } as DaemonContext);
+        (stack as unknown as { stack: unknown }).stack = {
+            child: { pid: PID + 10 },
+            historySummarizerLive: async () => {
+                calls.push("summarizer");
+                return summarizer.shift();
+            },
+            blockOrderJudgingLive: async () => {
+                calls.push("judging");
+                return judging.shift();
+            },
+        };
+        const { driver } = ending("eidnara", stack, calls);
+        expect(await driver.event(ev("session_end", { id: "e-1", session: "s-0001" }))).toEqual({});
+        expect(calls).toEqual([
+            "settle",
+            "summarizer",
+            "settle",
+            "summarizer",
+            "judging",
+            "settle",
+            "summarizer",
+            "judging",
+        ]);
+        expect((driver.host as unknown as FakeHost).closed).toBe(1);
+    });
+
+    test("a session end on a build whose stack exposes no judging control settles nothing and reads no control", async () => {
+        const calls: string[] = [];
+        const stack = new DaemonStack({ arm: "eidnara" } as DaemonContext);
+        (stack as unknown as { stack: unknown }).stack = {
+            child: { pid: PID + 10 },
+            historySummarizerLive: async () => {
+                calls.push("summarizer");
+                return true;
+            },
+        };
+        const { driver } = ending("eidnara", stack, calls);
+        expect(await driver.event(ev("session_end", { id: "e-1", session: "s-0001" }))).toEqual({});
+        expect(calls).toEqual([]);
+    });
+
     test("the reviewer arm settles jobs, then drains the reviewer at each session end", async () => {
         const calls: string[] = [];
         const { driver, armDir, hosts } = ending("eidnara-reviewer", reviewing(calls), calls);

@@ -175,8 +175,24 @@ holds no job and uses no CPU, so the next session would open after about
 two seconds plus the host's close and start, and the reviews of the ended
 session's last messages would run inside it, after its block was composed.
 
+On a build with `block_order_judging` a drained capture queue starts a
+judging run, which asks its batches one after another: between two of its
+calls the busy set holds no job while the run is live. The driver's
+`session_end` handling therefore waits, after the host session closed and
+before the store checks, until the fixture's `history-summarizer-live` and
+`block-order-judging-live` controls both answer false (`settleBackground`
+in `src/hosts/driver.ts`). Each pass first waits for the open background
+jobs (`settle`, below), so a capture call in flight ends and the judging
+its drained queue starts is live when the controls are read; a live
+reading is followed by the next pass after 250 ms. The wait ends at the
+first pass that reads neither live, at an unanswered review drain (the
+control takes one request at a time), or after 1,200,000 ms with a line on
+stderr. The stop that reads the final store reads the two controls the
+same way for up to 30 s. A build whose hermetic host stack exposes no
+`blockOrderJudgingLive` gets no wait and no control request.
+
 On an arm whose profile sets `memory_reviewer`, the driver's `session_end`
-handling therefore runs a settle step after the host session closed
+handling then runs a settle step
 (`settleReviews` in `src/hosts/driver.ts`):
 
 1. it waits for the open background jobs (`settle`, the scheduler's
@@ -511,7 +527,8 @@ the variants read there:
 
 | Build | Commit | Variants | Read for |
 |---|---|---|---|
-| `eval/wM` (`AUDITED_EIDNARA`, the current build) | `26fa24760` | all three | the tier M campaign (WM, WMH, WMP, WMPH): `main` `21134bc94` (which holds the w9 PRs as merged: #1232, #1236 to #1243) plus the heads of Eidnara #1246 (a read's freshness judged by the consumers a search serves from) and #1247 (a review on evidence written after the memory by a writer who may change it, the delivered block's memories first, and the review-metadata quota in the status block), and one commit that changes a test of `memory_reviewer/classifier.rs` alone |
+| `eval/w15` (`AUDITED_EIDNARA`, the current build) | `5820ee202` | all three | the rsw-mem1 campaigns (RMS, RMSH, RMM, RMMH, RMP, RMPH), as their comparison build: `main` at Eidnara #1265, which holds the block-order judging (the marks that order the lasting rows of the block, #1258, and a refused judging call asked again in halves, #1260) and the element of rows the block leaves out for room (#1257) |
+| `eval/wM` | `26fa24760` | all three | the tier M campaign (WM, WMH, WMP, WMPH): `main` `21134bc94` (which holds the w9 PRs as merged: #1232, #1236 to #1243) plus the heads of Eidnara #1246 (a read's freshness judged by the consumers a search serves from) and #1247 (a review on evidence written after the memory by a writer who may change it, the delivered block's memories first, and the review-metadata quota in the status block), and one commit that changes a test of `memory_reviewer/classifier.rs` alone |
 | `eval/w9` | `4c293f183` | all three | the reviewer campaign (W5S, W5SH, W5P): `main` `ea12bff2a` plus the heads of Eidnara #1236 (the block's closing sentence), #1237 (the dated replacement mark), #1238 (named files), #1232 (failed-command records), #1239 (the durable-text redactor), and #1240 to #1243 (the memory reviewer) |
 | `main-ea12bff2a` | `ea12bff2a` | all three | the reference arm of the reviewer campaign (W5S, W5SH, W5P): `main` with the PRs of `eval/w4` as merged, plus #1233 (general talk classed `status`) and #1235 (a user's sentence approved by the speaker its extractor names) |
 | `eval/w4` | `6aabc77e1` | all three | the correctness retest (W4S, W4SH, W4P): `main` `228f9fb74` (which holds the merged Eidnara #1221 to #1224) plus the open heads of #1230, #1227, #1228, and #1229 |
@@ -534,8 +551,9 @@ sim revision therefore runs a campaign's arms on its current build and
 a reference arm on its reference build, each run with its own `SIM_CONFIG`
 (`docs/run-command.md`, campaign `config`). The `eval/w9`, `eval/w4`,
 `eval/w3-all`, `eval/w2b`, and `eval/w2` entries keep the earlier
-registrations bound to the commits they name. `eval/wM` has the current
-table (`DAEMON_VARIANTS`), `eval/w9` has its own (`W9_VARIANTS`),
+registrations bound to the commits they name. `eval/w15` has the current
+table (`DAEMON_VARIANTS`), `eval/wM` has its own (`WM_VARIANTS`),
+`eval/w9` has its own (`W9_VARIANTS`),
 `main-ea12bff2a` and `eval/w4` share one (`W4_VARIANTS`), since every probe
 of that table holds at both commits, `eval/w3-all` has its own
 (`W3_VARIANTS`), and the two w2 builds share one (`W2_VARIANTS`). The table
@@ -600,7 +618,7 @@ host (`memory_reviewer`); the current build keeps all six values:
 | `memory_review` | `false`: the daemon reads no `memory_reviewer` key | `true`: under the user-tier switch the daemon's worker reviews the stored memories of a project in two stages through its host's model execution, and in `contest` mode writes a `disputed` label (the Kernel's `mark_disputed`: the memory leaves the block and stays on explicit search) or a `contested` mark on a user statement (`crates/daemon/src/memory_reviewer/`, Eidnara #1240 to #1243) |
 | `memory_reviewer` | fixture variants `false`, production `eidnara-host` `true` | `true` on all three: the fixture builds its `Handler` `with_memory_reviewer_host`, so the worker runs in it as under `eidnara-host`, and its control socket answers `review-drain` |
 
-The current build differs from the w9 build in two more, on every variant:
+The wM build differs from the w9 build in two more, on every variant:
 
 | Capability | `eval/w9` (and every earlier build) | `eval/wM` |
 |---|---|---|
@@ -800,6 +818,32 @@ writes when a store holds more claim descriptors than one walk examines,
 and `readReviewerLog` reads both forms of each. The other capability
 values stand.
 
+The current build differs from the wM build in one more, on every variant:
+
+| Capability | `eval/wM` (and every earlier build) | `eval/w15` |
+|---|---|---|
+| `block_order_judging` | `false`: the daemon holds no `block_order` module, and the block orders its lasting rows by category and object id | `true`: a drained capture queue starts a judging run (`crates/daemon/src/block_order/judging.rs`): up to 4 calls of up to 40 user statements each under a session id `eidnara-block_order:<16 hex>`, with the system text that opens `You sort statements that a user made to a coding agent`, and after a refused call up to 12 calls on its halves; a run logs `daemon: block order judging ended: <class>`; the marks order the lasting rows of `<project-memory>`, which ends with an `<ALSO_IN_MEMORY>` element naming the kinds of row it leaves out for room; the fixture answers `block-order-judging-live` and `history-summarizer-live` (Eidnara #1257, #1258, #1260) |
+
+At `5820ee202` the verdict against `eval/w15` is `unchanged` (314 probe
+readings over the three variants), and each earlier build's commit stays
+`unchanged` against its own table. From `26fa24760` to `5820ee202` every
+probe of the wM table holds (verdict `reread`), and the one reading the w15
+table replaces is the absence of `block_order` in `crates/daemon/src/lib.rs`.
+Sixteen audited sources change: `direct_host_fixture.rs` (the judging
+control), `canonical_memory.rs` (the marks and the order of the lasting
+rows), `config.rs`, `history_open_items.rs` (a status line's key is any
+text in parentheses on one line, so a line with a key outside the claim-key
+grammar retires as the keyed ones do), `lib.rs`, `m0_compose.rs` and
+`memory_render.rs` (the `<ALSO_IN_MEMORY>` element), `memory_capture.rs`
+(the judging start), `memory_capture/failures.rs`,
+`memory_capture/native.rs`, `memory_reviewer/review_cycle.rs`,
+`named_files.rs`, `transform.rs`, `hermetic-host.ts` (the two liveness
+calls), the kernel client's `state.ts`, and `eidnara-search/execute.ts`.
+The w15 table adds `block_order.rs` and `block_order/judging.rs` to its
+audited sources. `statementText` (`src/evidence/stages.ts`) keeps the
+`<ALSO_IN_MEMORY>` element's lines, which hold no value a literal reader
+takes for a statement's.
+
 ## Prompt caching
 
 A qualification registers `prompt_caching: "on"` or `"off"` for all its
@@ -845,6 +889,7 @@ The call record names how many the proxy placed as `cache_points_placed`:
 | `memory_capture` | the plugin's `streamSimple` call with the model from Pi's registry (`packages/pi-plugin/src/memory-capture-native.ts`) | system, the one user message; system alone on a `system` build, whose executor removes the message's marker |
 | `history_summarizer`, `context_researcher`, `memory_classifier` | the daemon's model-execution backend: a child `pi --print --mode json --no-session --no-tools` from the daemon's Pi closure, with its own home and a provider extension that sets the proxy's address | system, last user message, placed by the proxy; system alone on a `system` build |
 | `memory_reviewer_stage1`, `memory_reviewer_stage2` | the same backend and child `pi`, for the memory reviewer's two request kinds (`docs/proxy.md`, Component tags) | system alone, placed by the proxy: every build with the reviewer is a `system` build |
+| `block_order_judging` | the same backend and child `pi`, for a judging run's calls (`docs/proxy.md`, Component tags) | system alone, placed by the proxy: every build with the judging is a `system` build |
 | `user-sim`, `judge` | the harness, straight to the proxy | none; their bodies are the same under both values, and the report prices them at the run's table |
 
 The host arm and the Eidnara arms therefore run under one policy, set by

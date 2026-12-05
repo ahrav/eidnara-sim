@@ -59,6 +59,12 @@ export const QUALIFICATIONS = [
     "WMH",
     "WMP",
     "WMPH",
+    "RMS",
+    "RMSH",
+    "RMM",
+    "RMMH",
+    "RMP",
+    "RMPH",
 ] as const;
 /**
  * Control items a qualification adds to its scenarios. `wrong-project-lookup` asks each P8 lookup

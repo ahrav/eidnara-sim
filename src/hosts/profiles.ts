@@ -129,6 +129,15 @@ export interface DaemonCapabilities {
      */
     review_selection_by_delivery: boolean;
     /**
+     * Whether a drained capture queue starts a block-order judging run: tool-less model calls
+     * whose system text opens `You sort statements that a user made to a coding agent`, up to 4
+     * batches of up to 40 statements and, after a refused batch, up to 12 calls on its halves.
+     * The marks a run records order the lasting rows of `<project-memory>`, and the block names
+     * the kinds of row it leaves out for room in an `<ALSO_IN_MEMORY>` element. The fixture
+     * answers the control `block-order-judging-live` with whether a run is in progress.
+     */
+    block_order_judging: boolean;
+    /**
      * The cache points a background call (memory capture, a daemon-run call) carries under
      * prompt caching on for a model Pi recognises: one after the system prompt and one at the end
      * of its single user message (`system-and-message`, what Pi's client places), or the system
@@ -220,6 +229,12 @@ const W9_NOTES: VariantRecord["notes"] = {
     memory_review:
         "crates/daemon/src/config.rs reads the user-only keys /memory_reviewer/enabled, /model, /stage1_model, /apply, and /classifier, and an enabled switch sets source_capture_enabled and contradiction_candidates_enabled; crates/daemon/src/memory_reviewer/worker.rs switched_pass reviews the stored memories of a switched project every IDLE_INTERVAL (30 s) while idle: review_cycle.rs selects and enqueues jobs, coordinator.rs asks stage 1 (stage_one.rs, the small chat model) through the host's model execution and, for a flagged review, the review model for a proposal, and the worker applies it by the mode (`contest`: a `disputed` label through the Kernel's mark_disputed, or a `contested` mark on a user statement)",
 };
+const W15_NOTES: VariantRecord["notes"] = {
+    block_order_judging:
+        'crates/daemon/src/memory_capture.rs starts a judging run (crates/daemon/src/block_order/judging.rs) when its queue drains: up to MAX_BATCHES calls of up to MAX_ROWS_PER_CALL user statements through the host\'s model execution under a session id `eidnara-block_order:<16 hex>` with the system text SYSTEM_PROMPT of crates/daemon/src/block_order.rs, and after a refused batch up to MAX_SPLIT_CALLS calls on its halves; a run logs `daemon: block order judging ended: <class>`; crates/daemon/src/canonical_memory.rs orders the lasting rows of the block by the recorded marks (block_order::order), and crates/daemon/src/memory_render.rs also_in_memory_rows renders `<ALSO_IN_MEMORY note="...">` with one line per kind of row the block leaves out',
+};
+const W15_FIXTURE_JUDGING_NOTE =
+    "crates/daemon/examples/direct_host_fixture.rs answers the control `block-order-judging-live` (ControlCommand::BlockOrderJudgingLive, HandlerCore::block_order_judging_live_for_test) beside `history-summarizer-live`, which packages/e2e-tests/src/rust-runner/hermetic-host.ts exposes as blockOrderJudgingLive() and historySummarizerLive(), and the judging runs through the fixture's own model-execution supervisor as under eidnara-host";
 const WM_NOTES: VariantRecord["notes"] = {
     block_closing_sentence:
         "crates/daemon/src/memory_render.rs render_delivered_memory_block renders the rows through render_block with PROJECT_MEMORY_NOTE as its note, which render_block writes on its own line before `</project-memory>`, and crates/daemon/src/m0_compose.rs composes the session's block through it and charges the frame (delivered_memory_frame) to the memory budget",
@@ -681,6 +696,48 @@ const WM_PROBES = [
     ),
     probe("review_selection_by_delivery", MEMORY_STORE, "pub projects_at_metadata_quota: u64,"),
 ];
+const BLOCK_ORDER = "crates/daemon/src/block_order.rs";
+const BLOCK_ORDER_JUDGING = "crates/daemon/src/block_order/judging.rs";
+/** The files the judging probes of the `eval/w15` build read. */
+const W15_SOURCES = [BLOCK_ORDER, BLOCK_ORDER_JUDGING];
+const BEFORE_W15_PROBES = [
+    probe("block_order_judging", "crates/daemon/src/lib.rs", "block_order", false),
+];
+/** The judging run of the `eval/w15` build: its prompt, its call bounds, its session id, its log line, and the element of left-out rows. */
+const W15_PROBES = [
+    probe(
+        "block_order_judging",
+        "crates/daemon/src/lib.rs",
+        "pub fn block_order_judging_live_for_test\\(&self\\) -> bool",
+    ),
+    probe(
+        "block_order_judging",
+        BLOCK_ORDER,
+        'pub\\(crate\\) const SYSTEM_PROMPT: &str = "You sort statements that a user made to a coding agent',
+    ),
+    probe(
+        "block_order_judging",
+        BLOCK_ORDER,
+        "pub\\(crate\\) const MAX_ROWS_PER_CALL: usize = 40;",
+    ),
+    probe("block_order_judging", BLOCK_ORDER_JUDGING, "const MAX_BATCHES: usize = 4;"),
+    probe("block_order_judging", BLOCK_ORDER_JUDGING, "const MAX_SPLIT_CALLS: usize = 12;"),
+    probe(
+        "block_order_judging",
+        BLOCK_ORDER_JUDGING,
+        'const SESSION_PREFIX: &str = "eidnara-block_order:";',
+    ),
+    probe(
+        "block_order_judging",
+        BLOCK_ORDER_JUDGING,
+        '"daemon: block order judging ended: \\{class\\}"',
+    ),
+    probe(
+        "block_order_judging",
+        MEMORY_RENDER,
+        'pub\\(crate\\) const ALSO_IN_MEMORY_SECTION: &str = "ALSO_IN_MEMORY";',
+    ),
+];
 const PROMPT = "crates/daemon/testdata/history_summarizer-system-prompt.txt";
 const OPEN_ITEMS_SECTION = "## Open items: waiting, constraints, decided, lifted";
 /** The c8 build's readings of the behaviours the w2 rework changed. */
@@ -716,6 +773,7 @@ const C8_PROBES = [
     ...BEFORE_W4_PROBES,
     ...BEFORE_W9_PROBES,
     ...BEFORE_WM_PROBES,
+    ...BEFORE_W15_PROBES,
 ];
 /** The w2 build's readings of the same behaviours. */
 const W2_PROBES = [
@@ -774,6 +832,7 @@ const W2_PROBES = [
     ...BEFORE_W4_PROBES,
     ...BEFORE_W9_PROBES,
     ...BEFORE_WM_PROBES,
+    ...BEFORE_W15_PROBES,
 ];
 const SHARED_BEHAVIOURS = {
     memory_injection: "switchable",
@@ -791,6 +850,7 @@ const SHARED_BEHAVIOURS = {
     memory_review: false,
     search_tip_read_while_lagging: false,
     review_selection_by_delivery: false,
+    block_order_judging: false,
     background_cache_points: "system-and-message",
 } as const;
 const C8_BEHAVIOURS = {
@@ -830,6 +890,21 @@ const FIXTURE_PROBES = [
         "settledSourceCapture",
     ),
     ...SHARED_PROBES,
+];
+/** The two liveness controls of the `eval/w15` fixture, as the hermetic host stack exposes them. */
+const W15_FIXTURE_JUDGING_PROBES = [
+    probe("block_order_judging", FIXTURE, "ControlCommand::BlockOrderJudgingLive =>"),
+    probe("block_order_judging", FIXTURE, "ControlCommand::HistorySummarizerLive =>"),
+    probe(
+        "block_order_judging",
+        "packages/e2e-tests/src/rust-runner/hermetic-host.ts",
+        'return this\\.live\\("block-order-judging-live"\\);',
+    ),
+    probe(
+        "block_order_judging",
+        "packages/e2e-tests/src/rust-runner/hermetic-host.ts",
+        'return this\\.live\\("history-summarizer-live"\\);',
+    ),
 ];
 /** The w9 fixture's reviewer host and the control that drains its worker. */
 const W9_FIXTURE_REVIEWER_PROBES = [
@@ -1103,12 +1178,12 @@ const READ_AGAIN_AT_WM: readonly SourceProbe[] = [
 ];
 
 /**
- * What each daemon variant of the current build (`eval/wM`) provides: the w9 table with a gated
- * read judged by the consumers a search serves from, the snapshot scan's answer from the
- * canonical tip while such a consumer lags, and a review selection that takes the delivered
- * block's memories first and names the group in its log.
+ * What each daemon variant of the `eval/wM` build provides: the w9 table with a gated read
+ * judged by the consumers a search serves from, the snapshot scan's answer from the canonical
+ * tip while such a consumer lags, and a review selection that takes the delivered block's
+ * memories first and names the group in its log.
  */
-export const DAEMON_VARIANTS = Object.fromEntries(
+export const WM_VARIANTS = Object.fromEntries(
     Object.entries(W9_VARIANTS).map(([variant, record]): [string, VariantRecord] => [
         variant,
         {
@@ -1120,6 +1195,35 @@ export const DAEMON_VARIANTS = Object.fromEntries(
             notes: { ...record.notes, ...WM_NOTES },
         },
     ]),
+) as Record<DaemonVariant, VariantRecord>;
+
+/**
+ * What each daemon variant of the current build (`eval/w15`) provides: the wM table with the
+ * block-order judging run a drained capture queue starts. Both fixture variants answer the
+ * liveness controls of the history summarizer and of the judging.
+ */
+export const DAEMON_VARIANTS = Object.fromEntries(
+    Object.entries(WM_VARIANTS).map(([variant, record]): [string, VariantRecord] => {
+        const fixture = variant !== "production-payload";
+        return [
+            variant,
+            {
+                ...record,
+                block_order_judging: true,
+                sources: [...record.sources, ...W15_SOURCES],
+                probes: [
+                    ...record.probes.filter((p) => !BEFORE_W15_PROBES.includes(p)),
+                    ...W15_PROBES,
+                    ...(fixture ? W15_FIXTURE_JUDGING_PROBES : []),
+                ],
+                notes: {
+                    ...record.notes,
+                    ...W15_NOTES,
+                    ...(fixture ? { side_calls: W15_FIXTURE_JUDGING_NOTE } : {}),
+                },
+            },
+        ];
+    }),
 ) as Record<DaemonVariant, VariantRecord>;
 
 /**
@@ -1163,9 +1267,14 @@ const C8_BUILD: AuditedBuild = {
  */
 export const AUDITED_BUILDS: readonly [AuditedBuild, ...AuditedBuild[]] = [
     {
+        commit: "5820ee202cc993d0e7ab810ab5487a4c3863a9e5",
+        label: "eval/w15",
+        variants: DAEMON_VARIANTS,
+    },
+    {
         commit: "26fa24760dd5544b037fc1515ef889e0e647e9be",
         label: "eval/wM",
-        variants: DAEMON_VARIANTS,
+        variants: WM_VARIANTS,
     },
     {
         commit: "4c293f1835960b8d60b55756933f196ecd12d007",

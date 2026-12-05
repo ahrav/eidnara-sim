@@ -394,6 +394,36 @@ campaign's pilots, each WM's arms, contrasts, build contrast, and side
 model over one seed: WMP the diagnosed c8 seed 204 (`fresh_seeds`, C8's
 events for the seed), and WMPH the held-out seed 605 (W5P's events).
 
+`--qualification RMS` (`prereg/RMS.json`, revision 1) and
+`--qualification RMSH` (`prereg/RMSH.json`, revision 1) run a candidate
+build against the `eval/w15` build (`5820ee202`) at tier S on Pi with
+`prompt_caching: "on"`, with the arms `host` and `eidnara` on the plain
+search route, the contrast `eidnara` against `host`, W5S's control, its
+no-source control, and its harm probes. They name no build and no side
+model: the campaign binds each `eidnara` run to its build through the
+run's own `config` (Campaign supervisor, below), the run's manifest
+records the build, and each build is an audited build of the campaign's
+sim revision. A seed is three runs launched together: `host`, `eidnara`
+on `eval/w15`, and `eidnara` on the candidate. RMS runs the fresh
+diagnosed seeds 110, 111, and 112; RMSH runs the held-out seeds 618 and
+620 and reports apart from RMS. `--qualification RMM`
+(`prereg/RMM.json`, revision 1) and `--qualification RMMH`
+(`prereg/RMMH.json`, revision 1) are the same registration at tier M. RMM
+runs the fresh diagnosed seeds 218, 220, 221, and 222 and registers
+`replicates` of `eidnara` on 218 and 220: a second `eidnara` run of each
+build for each of those seeds, in its own run directory, launched with
+the seed's other runs. RMMH runs the held-out seeds 619 and 621. No
+campaign ran any of the eleven seeds before (`docs/scenario.md`). Every
+run's finalize steps end with `grade-reviewer`. The budget is $900 to
+$2,600 for RMS's nine runs, $500 to $1,600 for RMSH's six, $11k to $32k
+for RMM's sixteen, and $1.5k to $6k for RMMH's six, at the `v2` table.
+
+`--qualification RMP` (`prereg/RMP.json`, revision 1) and
+`--qualification RMPH` (`prereg/RMPH.json`, revision 1) are that
+campaign's pilots at tier M, each with RMM's arms, contrast, and controls
+over one fresh seed: RMP the diagnosed seed 223, and RMPH the held-out
+seed 622.
+
 `--qualification PCH` (`prereg/PCH.json`, revision 1) is the prompt-caching
 pilot: tier M on Pi over C8H's held-out seed 605 with `host` and `eidnara`
 (host first), the contrast `eidnara` vs `host`, C8H's

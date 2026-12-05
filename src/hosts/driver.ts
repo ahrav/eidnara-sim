@@ -263,6 +263,14 @@ const FAULT_READ_MS = 250;
 /** A stop's bound on the read: the 30 s settle wait and one more control request. */
 const STOP_READ_MS = 35_000;
 
+/**
+ * How long a session end waits for the daemon's history summarizer and block-order judging to
+ * end: the job deadline of tiers S and M, which bounds each of their model calls.
+ */
+const BACKGROUND_SETTLE_MS = 1_200_000;
+/** The pause between two readings of the daemon's liveness controls. */
+const BACKGROUND_POLL_MS = 250;
+
 /** How long a stop that leaves the arm to a resume waits for a review drain the control has yet to answer. */
 const STOP_DRAIN_WAIT_MS = 30_000;
 
@@ -1342,6 +1350,7 @@ export class HostDriver implements ArmDriver {
             this.sessionProject = null;
             this.recordState();
             const gone = this.checkDaemon(e);
+            if (!gone) await this.settleBackground(this.o.settle);
             await this.settleReviews({ session: String(e.session), before: "session_end" }, gone);
             // A daemon that ended during the drain is reported at this session end too.
             if (!gone) this.checkDaemon(e);
@@ -1458,6 +1467,42 @@ export class HostDriver implements ArmDriver {
         const owedAfter = this.owedStores();
         if (owedAfter) outcome.stores = [...(outcome.stores ?? []), ...owedAfter];
         return outcome;
+    }
+
+    /**
+     * Waits, on a build whose fixture reports liveness (`DaemonStack.reportsLiveness`), until the
+     * daemon runs no history summarizer firing and no block-order judging run: at a session's
+     * end, before the store checks and the next session, and before the stop that reads the
+     * final store. Each pass awaits `settle` first, so an open capture call ends and the judging
+     * run its drained queue starts is live when the controls are read; the wait ends at the
+     * first pass that reads neither live. A `settle` that rejects (the scheduler's job deadline)
+     * stops the run. The fixture control takes one request at a time, so the wait ends where a
+     * review drain is unanswered. It also ends after `BACKGROUND_SETTLE_MS`, with a line on
+     * stderr, and where the daemon exited, which the caller reports.
+     */
+    private async settleBackground(settle: (() => Promise<void>) | undefined): Promise<void> {
+        const daemon = this.daemon;
+        if (!daemon?.reportsLiveness) return;
+        const until = Date.now() + BACKGROUND_SETTLE_MS;
+        for (;;) {
+            await settle?.();
+            if (this.unanswered !== null) return;
+            let live: boolean;
+            try {
+                live = await daemon.backgroundLive();
+            } catch (caught) {
+                if (!this.daemonAlive()) return;
+                throw caught;
+            }
+            if (!live) return;
+            if (Date.now() > until) {
+                console.error(
+                    `arm ${this.o.arm}: the daemon's summarizer or judging is live after ${BACKGROUND_SETTLE_MS} ms`,
+                );
+                return;
+            }
+            await Bun.sleep(BACKGROUND_POLL_MS);
+        }
     }
 
     /**
@@ -2226,6 +2271,10 @@ export class HostDriver implements ArmDriver {
                     const [ended, drainWaitMs] = checkFinalStore
                         ? ["finish", REVIEW_DRAIN_REQUEST_MS]
                         : ["stop", STOP_DRAIN_WAIT_MS];
+                    // The final store holds the marks of a judging run only once the run ended.
+                    if (checkFinalStore) {
+                        await withDeadline(this.settleBackground(undefined), STOP_DRAIN_WAIT_MS);
+                    }
                     generation = await this.recordGeneration(
                         daemon,
                         ended,

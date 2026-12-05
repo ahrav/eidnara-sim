@@ -42,6 +42,7 @@ const PROGRESS = new Set([
     "memory_classifier",
     "context_researcher",
     ...REVIEWER_COMPONENTS,
+    "block_order_judging",
 ]);
 export const INTERNAL_TEXT = [
     /<\/?history[_-]segments?\b/i,

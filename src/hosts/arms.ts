@@ -484,6 +484,29 @@ export class DaemonStack {
         return await drain.call(this.stack, REVIEW_DRAIN_REQUEST_MS);
     }
 
+    /**
+     * Whether the build's fixture control answers `history-summarizer-live` and
+     * `block-order-judging-live`, which the hermetic host stack of a build with the block-order
+     * judging exposes as `historySummarizerLive` and `blockOrderJudgingLive`.
+     */
+    get reportsLiveness(): boolean {
+        return (
+            typeof this.stack?.historySummarizerLive === "function" &&
+            typeof this.stack?.blockOrderJudgingLive === "function"
+        );
+    }
+
+    /**
+     * Whether a history summarizer firing or a block-order judging run is in progress in the
+     * running daemon generation. A judging run asks its batches one after another, so between
+     * two of its calls the proxy holds no open call of the daemon while the run is live.
+     */
+    async backgroundLive(): Promise<boolean> {
+        return (
+            (await this.stack.historySummarizerLive()) || (await this.stack.blockOrderJudgingLive())
+        );
+    }
+
     /** The session the status route binds; the daemon excludes a `cli` binding from every background view. */
     private static readonly STATUS_SESSION = "sim-status";
 

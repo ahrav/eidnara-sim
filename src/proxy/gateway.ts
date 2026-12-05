@@ -176,6 +176,7 @@ export const BACKGROUND = new Set<string>([
     "memory_classifier",
     "history_summarizer",
     ...REVIEWER_COMPONENTS,
+    "block_order_judging",
 ]);
 
 const CLAUDE_5_5 = /anthropic\.claude-(opus|sonnet|haiku)-5-5/;

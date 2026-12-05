@@ -137,6 +137,18 @@ on the arm's side model, and the record's `model` names which
 (`docs/report.md`, Cost). `tests/fixtures/reviewer/requests.json` holds
 one request of each kind as the daemon's child Pi sends it.
 
+A request of Eidnara's block-order judging is the component
+`block_order_judging`: it lists no tool, and its system text starts with
+`You sort statements that a user made to a coding agent`
+(`crates/daemon/src/block_order.rs`, `SYSTEM_PROMPT`). Its user message
+numbers the user statements it asks about, up to 40 in a batch's request
+and 1 to 20 in the request of a part of a refused batch, and both carry
+the same system text. The rule runs with the reviewer's rules, before the
+summarizer and native-compaction rules, since a statement can quote
+`<new_messages>` or name a summary. The model answers the call; it runs
+on the arm's side model after the turn whose capture drained the queue, so
+its record may name an origin turn.
+
 `GatewayOptions.observe` receives a `call_started` event with the component
 and the number of cache point blocks in the forwarded body (`cache_points`)
 when the gateway classifies a call, before it forwards or faults the call, so

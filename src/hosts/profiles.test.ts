@@ -18,6 +18,7 @@ import {
     W3_VARIANTS,
     W4_VARIANTS,
     W9_VARIANTS,
+    WM_VARIANTS,
 } from "./profiles";
 
 test("every pre-registered arm has a profile its daemon variant satisfies", () => {
@@ -156,8 +157,9 @@ test("source capture is consented on every arm the c8 comparison contrasts with 
     }
 });
 
-test("the registered builds are the wM and w9 builds, the main commit, the w4 and w3 builds, the two w2 builds, and the c8 reference with the legacy fixture", () => {
+test("the registered builds are the w15, wM and w9 builds, the main commit, the w4 and w3 builds, the two w2 builds, and the c8 reference with the legacy fixture", () => {
     expect(AUDITED_BUILDS.map((b) => b.label)).toEqual([
+        "eval/w15",
         "eval/wM",
         "eval/w9",
         "main-ea12bff2a",
@@ -167,15 +169,19 @@ test("the registered builds are the wM and w9 builds, the main commit, the w4 an
         "eval/w2",
         "eval/c8",
     ]);
-    expect(new Set(AUDITED_BUILDS.map((b) => b.commit)).size).toBe(8);
+    expect(new Set(AUDITED_BUILDS.map((b) => b.commit)).size).toBe(AUDITED_BUILDS.length);
     for (const b of AUDITED_BUILDS) expect(b.commit).toMatch(/^[0-9a-f]{40}$/);
-    const [wM, w9, main, w4, w3, w2, first, c8] = AUDITED_BUILDS;
-    if (!w9 || !main || !w4 || !w3)
-        throw new Error("the w9, main, w4, and w3 builds are registered");
-    // The current build is the wM build; the w9 build keeps its commit and its own table.
-    expect(AUDITED_EIDNARA).toBe(wM.commit);
+    const [w15, wM, w9, main, w4, w3, w2, first, c8] = AUDITED_BUILDS;
+    if (!wM || !w9 || !main || !w4 || !w3)
+        throw new Error("the wM, w9, main, w4, and w3 builds are registered");
+    // The current build is the w15 build; the wM and w9 builds keep their commits and tables.
+    expect(AUDITED_EIDNARA).toBe(w15.commit);
+    expect(w15.commit).toBe("5820ee202cc993d0e7ab810ab5487a4c3863a9e5");
+    expect(w15.variants).toBe(DAEMON_VARIANTS);
+    expect(auditedBuild("eval/w15")).toBe(w15);
+    expect(auditedBuild(w15.commit)).toBe(w15);
     expect(wM.commit).toBe("26fa24760dd5544b037fc1515ef889e0e647e9be");
-    expect(wM.variants).toBe(DAEMON_VARIANTS);
+    expect(wM.variants).toBe(WM_VARIANTS);
     expect(auditedBuild("eval/wM")).toBe(wM);
     expect(auditedBuild(wM.commit)).toBe(wM);
     expect(w9.commit).toBe("4c293f1835960b8d60b55756933f196ecd12d007");
@@ -330,7 +336,7 @@ test("the registered builds are the wM and w9 builds, the main commit, the w4 an
     const of = (r: { probes: { capability: string; present: boolean }[] }, capability: string) =>
         r.probes.filter((p) => p.capability === capability).map((p) => p.present);
     for (const [variant, record] of Object.entries(W9_VARIANTS)) {
-        const current = DAEMON_VARIANTS[variant as keyof typeof DAEMON_VARIANTS];
+        const current = WM_VARIANTS[variant as keyof typeof WM_VARIANTS];
         expect(capabilitiesOf(current)).toEqual({
             ...capabilitiesOf(record),
             search_tip_read_while_lagging: true,
@@ -407,4 +413,47 @@ test("the registered builds are the wM and w9 builds, the main commit, the w4 an
             .filter((p) => p.capability === "current_work_delivery")
             .map((p) => p.present),
     ).toEqual([false, false]);
+});
+
+test("the w15 build adds the block-order judging to the wM table, with the liveness controls read on the fixture variants", () => {
+    const of = (r: { probes: { capability: string; present: boolean }[] }) =>
+        r.probes.filter((p) => p.capability === "block_order_judging").map((p) => p.present);
+    for (const [variant, record] of Object.entries(WM_VARIANTS)) {
+        const current = DAEMON_VARIANTS[variant as keyof typeof DAEMON_VARIANTS];
+        expect(capabilitiesOf(current)).toEqual({
+            ...capabilitiesOf(record),
+            block_order_judging: true,
+        });
+        expect(of(record)).toEqual([false]);
+        const fixture = variant !== "production-payload";
+        expect(of(current)).toEqual(Array(fixture ? 12 : 8).fill(true));
+        const patterns = (r: typeof record) => r.probes.map((p) => `${p.file} ${p.pattern}`);
+        expect(patterns(record).filter((p) => !patterns(current).includes(p))).toEqual([
+            "crates/daemon/src/lib.rs block_order",
+        ]);
+        const controls = current.probes
+            .filter((p) => p.file.endsWith("hermetic-host.ts") && p.pattern.includes("-live"))
+            .map((p) => p.pattern);
+        expect(controls).toEqual(
+            fixture
+                ? [
+                      'return this\\.live\\("block-order-judging-live"\\);',
+                      'return this\\.live\\("history-summarizer-live"\\);',
+                  ]
+                : [],
+        );
+        expect(current.notes?.block_order_judging).toMatch(/^crates\/daemon\/src\//);
+        expect(current.evidence).toBe(record.evidence);
+        expect(current.sources.slice(0, record.sources.length)).toEqual(record.sources);
+        expect(current.sources.slice(record.sources.length)).toEqual([
+            "crates/daemon/src/block_order.rs",
+            "crates/daemon/src/block_order/judging.rs",
+        ]);
+    }
+    for (const earlier of AUDITED_BUILDS.slice(1)) {
+        for (const record of Object.values(earlier.variants)) {
+            expect(record.block_order_judging).toBe(false);
+            expect(of(record)).toEqual([false]);
+        }
+    }
 });

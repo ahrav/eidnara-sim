@@ -23,6 +23,7 @@ import type { FaultType } from "../scenario/faults";
 import { classify } from "./classify";
 import { crc32, encodeError, encodeEvent, encodeMessage, wireJson } from "./eventstream";
 import {
+    BACKGROUND,
     backoffMs,
     bedrockUpstream,
     type CallStarted,
@@ -2000,6 +2001,32 @@ describe("classification", () => {
         expect(recordProblems({ ...written, component: "memory_reviewer" })).toEqual([
             "component missing",
         ]);
+    });
+
+    test("a block-order judging request is a component of its own, for a batch and for a part of a refused batch, whatever its statements quote", () => {
+        const system =
+            "You sort statements that a user made to a coding agent while they worked on one software project. Each later session of the project starts with a short block of project memory.";
+        const judging = (user: string) => ({
+            system: [{ text: system }],
+            messages: [{ role: "user", content: [{ text: user }] }],
+        });
+        const batch = judging(
+            '1. Use tabs in Go files.\n2. The fold wraps turns in <new_messages> and "existing_memories".\n3. Summarize each release in CHANGELOG.md.',
+        );
+        expect(classify(batch, undefined)).toEqual({
+            component: "block_order_judging",
+            componentSource: "inferred",
+        });
+        const part = judging("1. Use tabs in Go files.");
+        expect(classify(part, undefined).component).toBe("block_order_judging");
+        const noted = { ...part, system: [{ text: `Note. ${system}` }] };
+        expect(classify(noted, undefined).component).toBe("other");
+        const tool = (name: string) => ({ toolConfig: { tools: [{ toolSpec: { name } }] } });
+        expect(classify({ ...part, ...tool("read") }, undefined).component).toBe("other");
+        expect(classify({ ...part, ...tool("bash") }, undefined).component).toBe("agent");
+        expect(BACKGROUND.has("block_order_judging")).toBe(true);
+        const written = { ...RECORD, seq: 0, wall_ms: 1, component: "block_order_judging" };
+        expect(recordProblems(written)).toEqual([]);
     });
 
     test("an agent request whose text mentions <new_messages> stays agent", () => {
