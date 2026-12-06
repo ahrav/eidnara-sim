@@ -298,6 +298,14 @@ search table above (`legacy_scan`, `fused`, `errored`, `contested`,
 `tip_notes`, `errored_lag`), or `null` on a host whose transcripts hold no
 such record.
 
+The `### Background waits` table has one row per run and arm whose
+`<arm>/background-wait.jsonl` holds a line (`readBackgroundWaits`): the
+waits by boundary (before a close, after a close, at the finish), the waits
+by outcome, the waits on a resumed daemon, and the unreadable lines
+(`docs/hosts.md`). `settled` alone records the daemon idle at its
+boundary; each other outcome counts a boundary the arm passed with that
+idleness unread.
+
 `evidence-reviewer.json` holds the same record per arm (`schema`
 `sim-evidence-reviewer/v1`, `arms`). The table counts what the reviewer
 did; whether each written change was right is graded by

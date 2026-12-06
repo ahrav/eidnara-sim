@@ -500,10 +500,14 @@ export class DaemonStack {
      * Whether a history summarizer firing and whether a block-order judging run is in progress
      * in the running daemon generation, one control request each. A judging run asks its batches
      * one after another, so between two of its calls the proxy holds no open call of the daemon
-     * while the run is live.
+     * while the run is live. The second request starts only before the wall time `until`: a first
+     * answer at or past `until` returns null.
      */
-    async backgroundLive(): Promise<{ summarizer: boolean; judging: boolean }> {
+    async backgroundLive(
+        until = Number.POSITIVE_INFINITY,
+    ): Promise<{ summarizer: boolean; judging: boolean } | null> {
         const summarizer: boolean = await this.stack.historySummarizerLive();
+        if (Date.now() >= until) return null;
         const judging: boolean = await this.stack.blockOrderJudgingLive();
         return { summarizer, judging };
     }

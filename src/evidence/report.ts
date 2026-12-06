@@ -354,6 +354,41 @@ function memoryReviewer(runs: RunEvidence[]): string[] {
     return out;
 }
 
+/** The arms that recorded a background wait, one row each. */
+function backgroundWaits(runs: RunEvidence[]): string[] {
+    const head = ["run", "arm", "waits", "outcomes", "on a resumed daemon", "unreadable lines"];
+    const out = [
+        "",
+        "### Background waits",
+        "",
+        "Per arm on a build whose fixture reports liveness: the lines of `background-wait.jsonl`, one per wait for the daemon's history summarizer and block-order judging, by boundary and by outcome (`docs/hosts.md`). `settled` alone records the daemon idle at its boundary. `unconfirmed` is an idle reading with the host session open, which holds no reading of the host's capture drain; `deadline`, `jobs_unsettled`, `drain_unanswered`, `daemon_gone` and `read_failed` are waits that ended with the idleness unread. A wait on a resumed daemon reads the daemon the resume started.",
+        "",
+        row(head),
+        row(head.map(() => "---")),
+    ];
+    let any = false;
+    for (const r of runs) {
+        for (const [arm, data] of r.run.arms) {
+            const b = data.background;
+            if (!b || b.waits + b.unreadable === 0) continue;
+            any = true;
+            const at = b.by_at;
+            out.push(
+                row([
+                    r.name,
+                    arm,
+                    `${b.waits} (${at.before_close} before a close, ${at.after_close} after a close, ${at.finish} at the finish)`,
+                    counts(b.by_outcome),
+                    String(b.resumed),
+                    String(b.unreadable),
+                ]),
+            );
+        }
+    }
+    if (!any) out.push(row(["none", ...head.slice(1).map(() => "")]));
+    return out;
+}
+
 export function renderEvidence(runs: RunEvidence[]): string {
     const out: string[] = ["## Evidence path", ""];
     out.push(
@@ -421,6 +456,7 @@ export function renderEvidence(runs: RunEvidence[]): string {
     out.push(...searchRoutes(runs));
     out.push(...searchAnswers(runs));
     out.push(...memoryReviewer(runs));
+    out.push(...backgroundWaits(runs));
     out.push(
         "",
         "### Context health",

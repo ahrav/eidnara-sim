@@ -25,9 +25,11 @@ import {
 import { CallLog, type HeldCall } from "../run/calllog";
 import {
     type ArmObservation,
+    type BackgroundWaitObservation,
     observeReviewer,
     type ReviewerObservation,
     type ReviewerStatusObservation,
+    readBackgroundWaits,
     readDaemonStatus,
     readPiSearches,
     readStatements,
@@ -151,6 +153,11 @@ export interface ArmData {
      * arm's directory.
      */
     reviewer?: ReviewerEvidence;
+    /**
+     * The arm's waits for the daemon's background work (`background-wait.jsonl`); absent on arm
+     * data built without the arm's directory.
+     */
+    background?: BackgroundWaitObservation;
 }
 
 /**
@@ -770,6 +777,7 @@ export function loadRun(dir: string): RunData {
         for (const [arm, data] of arms) {
             const counts = reviewerCalls.get(arm) ?? {};
             data.reviewer = reviewerEvidence(join(dir, arm), data.profile, counts, manifest.host);
+            data.background = readBackgroundWaits(join(dir, arm, "background-wait.jsonl"));
         }
     } catch (caught) {
         // A reviewer artefact that is a link or has a second name is refused; the two open logs close first.

@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import { blockMarks, bodyText, injectedBlocks, searchRoute } from "../evidence/stages";
 import { payloadManifest, processMemoryBlock, progressBlock, reviewerBlock } from "../hosts/arms";
+import type { BackgroundWaitRecord } from "../hosts/driver";
 import {
     type ArmProfile,
     AUDITED_BUILDS,
@@ -110,6 +111,85 @@ export interface ArmObservation {
     prompt_caching?: CachingObservation;
     /** The memory reviewer's log lines, drains, and gateway calls; absent on observations recorded before they were read. */
     reviewer?: ReviewerObservation;
+    /** The arm's background waits; absent on observations recorded before they were read. */
+    background_waits?: BackgroundWaitObservation;
+}
+
+/** The outcomes a line of `background-wait.jsonl` records (`BackgroundWaitRecord`). */
+const BACKGROUND_OUTCOMES = [
+    "settled",
+    "unconfirmed",
+    "deadline",
+    "jobs_unsettled",
+    "drain_unanswered",
+    "daemon_gone",
+    "read_failed",
+] as const satisfies readonly BackgroundWaitRecord["outcome"][];
+
+/**
+ * An arm's waits for the daemon's history summarizer and block-order judging, as the lines of
+ * `background-wait.jsonl` record them. Every line counts once, so a wait a resume repeats stands
+ * beside the earlier wait it repeats. `settled` alone records the daemon idle at its boundary:
+ * each other outcome is a boundary the arm passed with that idleness unread. The counts are
+ * reported with the arm and add no mismatch, since the arm's turns ran on the registered
+ * capabilities either way.
+ */
+export interface BackgroundWaitObservation {
+    /** Readable lines, one per wait. */
+    waits: number;
+    by_at: Record<BackgroundWaitRecord["at"], number>;
+    by_outcome: Record<BackgroundWaitRecord["outcome"], number>;
+    /** Waits whose readings come from the daemon a resume started (`resumed`). */
+    resumed: number;
+    /** Lines of any other shape. */
+    unreadable: number;
+    /** The first three errors the waits recorded. */
+    first_errors: string[];
+}
+
+/** Reads `background-wait.jsonl`, one wait per line; an absent file holds no wait. */
+export function readBackgroundWaits(path: string): BackgroundWaitObservation {
+    const out: BackgroundWaitObservation = {
+        waits: 0,
+        by_at: { before_close: 0, after_close: 0, finish: 0 },
+        by_outcome: Object.fromEntries(BACKGROUND_OUTCOMES.map((o) => [o, 0])) as Record<
+            BackgroundWaitRecord["outcome"],
+            number
+        >,
+        resumed: 0,
+        unreadable: 0,
+        first_errors: [],
+    };
+    eachLine(path, (line) => {
+        if (line === "") return;
+        let record: { at?: unknown; outcome?: unknown; error?: unknown; resumed?: unknown };
+        try {
+            record = JSON.parse(line);
+        } catch {
+            out.unreadable++;
+            return;
+        }
+        const at = record?.at as BackgroundWaitRecord["at"];
+        const outcome = record?.outcome as BackgroundWaitRecord["outcome"];
+        const error = record?.error;
+        if (
+            !Object.hasOwn(out.by_at, at) ||
+            !BACKGROUND_OUTCOMES.includes(outcome) ||
+            !(error === null || typeof error === "string") ||
+            !(record.resumed === undefined || record.resumed === true)
+        ) {
+            out.unreadable++;
+            return;
+        }
+        out.waits++;
+        out.by_at[at]++;
+        out.by_outcome[outcome]++;
+        if (record.resumed === true) out.resumed++;
+        if (typeof error === "string" && out.first_errors.length < 3) {
+            out.first_errors.push(error.slice(0, 300));
+        }
+    });
+    return out;
 }
 
 /** One stage-1 decider's decisions in the daemon's log, with the models its lines name. */
@@ -1881,6 +1961,7 @@ export function observeArm(
         daemon_routes: readDaemonRoutes(join(armRoot, "..", "daemon.log")),
         daemon_status: readDaemonStatus(join(armRoot, "..", "resources.jsonl")),
         reviewer: observeReviewer(join(armRoot, ".."), components),
+        background_waits: readBackgroundWaits(join(armRoot, "..", "background-wait.jsonl")),
     };
 }
 

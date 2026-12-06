@@ -1107,7 +1107,7 @@ touch ${escaped}
                 w.outcome,
             ]),
         ).toEqual([
-            ["s-0001", "before_close", 3, 1, 2, "settled"],
+            ["s-0001", "before_close", 3, 1, 2, "unconfirmed"],
             ["s-0001", "after_close", 1, 0, 0, "settled"],
         ]);
         expect(waits(armDir)[0]).toMatchObject({
@@ -1151,10 +1151,13 @@ touch ${escaped}
             expect(w.judging_live).toBe(w.passes);
             expect(w.wall_ms - w.started_wall_ms).toBeGreaterThanOrEqual(40);
         }
-        // Each wait settles the jobs once more than it reads: the pass past the budget reads nothing.
+        // A pass that begins at the limit settles and reads nothing; a limit that passes inside
+        // a pass's settle ends the wait before the reading.
         const passes = recorded.reduce((n, w) => n + w.passes, 0);
         expect(calls.filter((c) => c === "judging")).toHaveLength(passes);
-        expect(calls.filter((c) => c === "settle")).toHaveLength(passes + 2);
+        const settles = calls.filter((c) => c === "settle").length;
+        expect(settles).toBeGreaterThanOrEqual(passes);
+        expect(settles).toBeLessThanOrEqual(passes + 2);
     });
 
     test("the reviewer's drain follows both waits, and a wait takes no reading while a review drain is unanswered", async () => {
@@ -1175,7 +1178,7 @@ touch ${escaped}
         expect(await driver.event(ev("session_end", { id: "e-2", session: "s-0002" }))).toEqual({});
         expect(calls).toEqual(["settle", "closed", "settle", "settle"]);
         expect(waits(armDir).map((w) => [w.session, w.at, w.passes, w.outcome])).toEqual([
-            ["s-0001", "before_close", 1, "settled"],
+            ["s-0001", "before_close", 1, "unconfirmed"],
             ["s-0001", "after_close", 1, "settled"],
             ["s-0002", "before_close", 0, "drain_unanswered"],
             ["s-0002", "after_close", 0, "drain_unanswered"],
@@ -1246,7 +1249,7 @@ touch ${escaped}
         );
         expect(await driver.event(end1)).toEqual({});
         expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome])).toEqual([
-            ["before_close", 1, "settled"],
+            ["before_close", 1, "unconfirmed"],
             ["after_close", 1, "settled"],
         ]);
     });
@@ -1312,9 +1315,168 @@ touch ${escaped}
             "capture:30000",
         ]);
         expect(waits(armDir).map((w) => [w.session, w.at, w.outcome])).toEqual([
-            ["s-0003", "before_close", "settled"],
+            ["s-0003", "before_close", "unconfirmed"],
             ["s-0003", "finish", "settled"],
         ]);
+    });
+
+    test("an idle reading with the host session open is recorded as unconfirmed, and the wait after the close reads the judging the drain started late", async () => {
+        const calls: string[] = [];
+        const judging: boolean[] = [];
+        const { stack } = liveStack(calls, [], judging);
+        const { driver, armDir } = ending("eidnara", stack, calls, { backgroundPollMs: 1 });
+        // The drain's `memory.capture.next` reaches the daemon after the quiet window and the
+        // idle reading, as the host begins its close.
+        traceClose(driver, calls, () => void judging.push(true));
+        expect(await driver.event(end1)).toEqual({});
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.judging_live, w.outcome])).toEqual([
+            ["before_close", 1, 0, "unconfirmed"],
+            ["after_close", 2, 1, "settled"],
+        ]);
+    });
+
+    test("a settle that outlasts the wait's limit ends the wait as a deadline inside the limit, with no control request", async () => {
+        const calls: string[] = [];
+        const { stack } = liveStack(calls, [], []);
+        const settle = () => {
+            calls.push("settle");
+            return new Promise<void>(() => undefined);
+        };
+        const { driver, armDir } = ending("eidnara", stack, calls, {
+            settle,
+            backgroundSettleMs: 30,
+        });
+        traceClose(driver, calls);
+        const before = Date.now();
+        expect(await driver.event(end1)).toEqual({});
+        expect(Date.now() - before).toBeLessThan(1_000);
+        expect(calls).toEqual(["settle", "closed", "settle"]);
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome])).toEqual([
+            ["before_close", 0, "deadline"],
+            ["after_close", 0, "deadline"],
+        ]);
+    });
+
+    test("a limit that passes during the first control of a pair sends no second control request", async () => {
+        const calls: string[] = [];
+        const { stack, inner } = liveStack(calls, [], []);
+        inner.historySummarizerLive = async () => {
+            calls.push("summarizer");
+            await Bun.sleep(40);
+            return false;
+        };
+        const { driver, armDir } = ending("eidnara", stack, calls, { backgroundSettleMs: 20 });
+        expect(await driver.event(end1)).toEqual({});
+        expect(calls.filter((c) => c === "judging")).toEqual([]);
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome])).toEqual([
+            ["before_close", 0, "deadline"],
+            ["after_close", 0, "deadline"],
+        ]);
+    });
+
+    test("the pause between two passes ends at the wait's limit", async () => {
+        const calls: string[] = [];
+        const { stack } = liveStack(calls, [], Array(10).fill(true));
+        const { driver, armDir } = ending("eidnara", stack, calls, {
+            backgroundSettleMs: 30,
+            backgroundPollMs: 60_000,
+        });
+        const before = Date.now();
+        expect(await driver.event(end1)).toEqual({});
+        expect(Date.now() - before).toBeLessThan(1_000);
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome])).toEqual([
+            ["before_close", 1, "deadline"],
+            ["after_close", 1, "deadline"],
+        ]);
+    });
+
+    test("a daemon restart that begins between two passes ends before the next pass, which reads the replacement", async () => {
+        const calls: string[] = [];
+        const { stack, inner } = liveStack(calls, [], []);
+        const { driver, armDir, exits } = ending("eidnara", stack, calls, { backgroundPollMs: 1 });
+        let restarted = false;
+        inner.blockOrderJudgingLive = async () => {
+            calls.push("judging");
+            if (restarted) return false;
+            restarted = true;
+            inner.child = null;
+            (driver as unknown as { restarting: Promise<unknown> }).restarting = Bun.sleep(30).then(
+                () => {
+                    inner.child = { pid: PID + 11 };
+                },
+            );
+            return true;
+        };
+        expect(await driver.event(end1)).toEqual({});
+        expect(exits).toEqual([]);
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome, w.daemon?.pid])).toEqual([
+            ["before_close", 2, "unconfirmed", PID + 11],
+            ["after_close", 1, "settled", PID + 11],
+        ]);
+    });
+
+    test("a finish inside a session whose settle outlasts the finish's limit records the deadline, closes the host and reads the capture counters", async () => {
+        const calls: string[] = [];
+        const daemonFactory = () =>
+            ({
+                ...liveDaemon(calls, []),
+                start: async () => undefined,
+            }) as unknown as DaemonStack;
+        const settle = () => {
+            calls.push("settle");
+            return new Promise<void>(() => undefined);
+        };
+        const { driver, armDir, transcripts } = fixture(
+            "eidnara",
+            { p: gitRepo() },
+            { settle, daemonFactory, backgroundSettleMs: 30 },
+        );
+        await driver.reset();
+        mkdirSync(join(transcripts, "sessions"), { recursive: true });
+        await driver.event(ev("session_start", { session: "s-0003" }));
+        traceClose(driver, calls);
+        const before = Date.now();
+        await driver.finish();
+        expect(Date.now() - before).toBeLessThan(2_000);
+        expect(calls).toEqual(["settle", "closed", "live", "capture:30000"]);
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome])).toEqual([
+            ["before_close", 0, "deadline"],
+            ["finish", 1, "settled"],
+        ]);
+    });
+
+    test.each([
+        ["the job deadline", new DeadlineOverrun("background jobs kept the quiet window open")],
+        ["a stopping run", new HarnessFailure("the run is stopping")],
+    ])("a finish inside a session whose settle rejects with %s tears the arm down, throws that error and leaves the arm resumable", async (_, stop) => {
+        const calls: string[] = [];
+        const daemonFactory = () =>
+            ({
+                ...liveDaemon(calls, []),
+                start: async () => undefined,
+            }) as unknown as DaemonStack;
+        const settle = async () => {
+            calls.push("settle");
+            throw stop;
+        };
+        const { driver, armDir, transcripts } = fixture(
+            "eidnara",
+            { p: gitRepo() },
+            { settle, daemonFactory },
+        );
+        await driver.reset();
+        mkdirSync(join(transcripts, "sessions"), { recursive: true });
+        await driver.event(ev("session_start", { session: "s-0003" }));
+        traceClose(driver, calls);
+        await expect(driver.finish()).rejects.toBe(stop);
+        expect(calls).toEqual(["settle", "closed", "live", "capture:30000"]);
+        expect(waits(armDir).map((w) => [w.at, w.outcome])).toEqual([
+            ["before_close", "jobs_unsettled"],
+            ["finish", "settled"],
+        ]);
+        expect(JSON.parse(readFileSync(join(armDir, "state.json"), "utf8")).failed).toBeNull();
+        const o = (driver as unknown as { o: DriverOptions }).o;
+        await new HostDriver(o).reap();
     });
 
     test("a session end whose wait the job deadline cut is recorded, and the resume delivers it to a reopened session and marks its waits", async () => {
@@ -1363,7 +1525,7 @@ touch ${escaped}
             expect(calls).toEqual(["settle", "live", "settle", "live"]);
             expect(waits(armDir).map((w) => [w.at, w.outcome, w.resumed ?? false])).toEqual([
                 ["before_close", "jobs_unsettled", false],
-                ["before_close", "settled", true],
+                ["before_close", "unconfirmed", true],
                 ["after_close", "settled", true],
             ]);
             expect(waits(armDir)[0]?.error).toContain("kept the quiet window open");

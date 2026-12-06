@@ -41,6 +41,7 @@ import {
     openItemsOf,
     daemonCachePoints as placeFor,
     type ReviewerStatusObservation,
+    readBackgroundWaits,
     readDaemonStatus,
     readPluginLog,
     readReviewDrains,
@@ -1331,6 +1332,63 @@ test("a reviewer arm's enqueued lines are held to the delivery group its build d
     expect(armMismatches(arm([quota], "eidnara"), wM)).toEqual([
         "daemon.log holds 1 memory reviewer lines of a review, but the arm leaves the reviewer switch off",
     ]);
+});
+
+test("the background waits are counted from background-wait.jsonl by boundary and outcome, and the arm's observation carries them", () => {
+    const root = armRoot([PI_ON]);
+    const path = join(root, "..", "background-wait.jsonl");
+    // A build whose fixture reports no liveness writes no `background-wait.jsonl`.
+    expect(readBackgroundWaits(path)).toMatchObject({ waits: 0, unreadable: 0 });
+    const wait = (at: string, outcome: string, extra: object = {}) =>
+        JSON.stringify({
+            session: "s-1",
+            at,
+            started_wall_ms: 1_000,
+            wall_ms: 2_000,
+            passes: 1,
+            summarizer_live: 0,
+            judging_live: 0,
+            outcome,
+            error: null,
+            daemon: { pid: 7, start: "1" },
+            ...extra,
+        });
+    writeFileSync(
+        path,
+        [
+            // Session s-1: the job deadline ends the `before_close` wait as `jobs_unsettled`, and
+            // the two `resumed` lines are the waits of the daemon the resume started.
+            wait("before_close", "jobs_unsettled", { error: "DeadlineOverrun: jobs stayed open" }),
+            wait("before_close", "unconfirmed", { resumed: true }),
+            wait("after_close", "settled", { resumed: true }),
+            wait("before_close", "deadline", { session: "s-2" }),
+            wait("after_close", "read_failed", { session: "s-2", error: "Error: control closed" }),
+            wait("finish", "settled", { session: null }),
+            wait("finish", "idle"),
+            '{"session":"s-3","at":"before_',
+            "",
+        ].join("\n"),
+    );
+    const seen = observeArm("eidnara", "pi", root, { agent: 2 });
+    expect(seen.background_waits).toEqual({
+        waits: 6,
+        by_at: { before_close: 3, after_close: 2, finish: 1 },
+        by_outcome: {
+            settled: 2,
+            unconfirmed: 1,
+            deadline: 1,
+            jobs_unsettled: 1,
+            drain_unanswered: 0,
+            daemon_gone: 0,
+            read_failed: 1,
+        },
+        resumed: 2,
+        unreadable: 2,
+        first_errors: ["DeadlineOverrun: jobs stayed open", "Error: control closed"],
+    });
+    // `armMismatches` returns the same list with and without `background_waits`.
+    const { background_waits: _, ...unread } = seen;
+    expect(armMismatches(seen)).toEqual(armMismatches(unread));
 });
 
 test("the settle steps are totalled from review-drain.jsonl", () => {

@@ -184,15 +184,21 @@ hook aborts the drain. The driver's `session_end` handling therefore waits
 twice (`settleBackground` in `src/hosts/driver.ts`): with the host session
 open (`before_close`), so the drain can send that request, and after the
 close and before the store checks (`after_close`). Each pass first waits
-for the open background jobs (`settle`, below), whose 1,000 ms quiet window
-lets the drain's submit and next request follow the capture call that
-ended, and then reads the fixture's `history-summarizer-live` and
-`block-order-judging-live` controls; a live reading is followed by the next
-pass after 250 ms. A wait ends:
+for the open background jobs (`settle`, below) and then reads the fixture's
+`history-summarizer-live` and `block-order-judging-live` controls; a live
+reading is followed by the next pass after 250 ms. The harness reads the
+daemon's two controls and holds no reading of the plugin's drain, so an idle
+reading with the host session open leaves the drain's last request
+unobserved. A wait ends:
 
-- `settled`, at the first pass that reads neither live;
-- `deadline`, at a pass that begins 1,200,000 ms or more after the wait
-  started; that pass takes no reading;
+- `unconfirmed`, at the first `before_close` pass that reads neither live:
+  a `memory.capture.next` the drain sends after that reading starts a
+  judging run that the `after_close` wait reads, and a drain the close ends
+  before that request leaves its rows unjudged;
+- `settled`, at the first `after_close` or `finish` pass that reads neither
+  live;
+- `deadline`, once the wait's limit has passed with no pass that read both
+  idle (the limit is described below);
 - `drain_unanswered`, at an unanswered review drain, since the control
   takes one request at a time;
 - `read_failed`, at a reading that fails on a running daemon; the record
@@ -203,23 +209,49 @@ pass after 250 ms. A wait ends:
   which stops the run as on a probe turn; a resume delivers the
   `session_end` again (below).
 
-A daemon restart in flight ends before a wait's first pass. The stop that
-reads the final store waits the same way for up to 30 s (`finish`), after
-a `before_close` wait when a session is open, and reads the capture
-counters whatever the wait's outcome.
+The limit is 1,200,000 ms at a session end and 30,000 ms at the finish, and
+it applies to each wait on its own, counted from that wait's start: a
+session end can spend the limit once before the close and once after it.
+The limit bounds the `settle` of a pass, the start of each control request
+and the pause between passes. A pass that begins at or past the limit, a
+`settle` still pending at the limit, and a first control answered at or
+past the limit end the wait as `deadline` with no further request. A
+control request that is open at the limit is awaited to its answer, so the
+fixture control holds no request of the wait when the wait returns, and a
+reading that finds both idle counts whenever it returns.
+
+A daemon restart in flight ends before each pass reads the daemon, so a
+pass reads the replacement. The stop that reads the final store waits the
+same way (`finish`), after a `before_close` wait when a session is open,
+and reads the capture counters whatever the wait's outcome. A `settle` that
+rejects in that `before_close` wait (the run is stopping) is recorded as
+`jobs_unsettled`; the finish completes its teardown, throws the same error
+to the scheduler, and leaves the arm's `failed` state null, so a resume
+finishes the arm. The finish's own failures (an unread counter generation,
+a failed store archive, a failed teardown) stay recorded as `failed`.
 
 Each wait appends one line to `<arm>/background-wait.jsonl`: `session`,
 `at`, `started_wall_ms`, `wall_ms`, `passes` (the readings taken),
 `summarizer_live` and `judging_live` (the readings that found each worker
 live), `outcome`, `error`, `daemon` (the pid and start time of the daemon
 read), and `resumed: true` on a wait of a `session_end` that a resume
-delivered to a reopened session. `outcome` tells a wait that settled from
-one cut off at its limit. The harness reads the daemon's two controls and
-no state of the plugin's drain: `judging_live` above 0 records a judging
-run that a reading found, and `judging_live` 0 on a settled wait records
-that every reading found the judging idle. A build whose hermetic host
-stack exposes no `blockOrderJudgingLive` gets no wait, no control request,
-and no file.
+delivered to a reopened session. `judging_live` above 0 records a judging
+run that a reading found, and `judging_live` 0 records that every reading
+found the judging idle. A build whose hermetic host stack exposes no
+`blockOrderJudgingLive` gets no wait, no control request, and no file.
+
+The arm's observation in `capabilities.json` (`background_waits`,
+`readBackgroundWaits` in `src/run/capabilities.ts`) and the evidence
+report's "Background waits" table count every line of the file by boundary
+and by outcome, with the waits on a resumed daemon and the unreadable
+lines, so a later `settled` line stands beside an earlier `deadline` line
+of the same session. `settled` alone records the daemon idle at its
+boundary. Every other outcome is a boundary the arm passed with that
+idleness unread, and a `resumed` line reads the daemon the resume started.
+The counts are a reported caveat and add no capability mismatch: the arm's
+turns ran on the registered capabilities either way, and the reader of a
+comparison decides from the counts whether the judging of an arm's final
+captures is in its store.
 
 On an arm whose profile sets `memory_reviewer`, the driver's `session_end`
 handling then runs a settle step
