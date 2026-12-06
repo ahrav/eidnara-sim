@@ -819,10 +819,14 @@ describe("audited daemon capabilities", () => {
         );
     });
 
-    test("a change to the plugin's capture drain alone, or to the daemon's request producer alone, asks for a reading of that file and refuses the run", () => {
+    test("a change to the plugin's capture drain alone, to the daemon's request producer alone, or to one host-runtime step that forwards the system text alone, asks for a reading of that file and refuses the run", () => {
         for (const source of [
             "packages/opencode-plugin/src/shared/memory-capture.ts",
             "crates/daemon/src/history_summarizer_producer.rs",
+            "crates/host-runtime/src/model_execution/protocol.rs",
+            "crates/host-runtime/src/model_execution/supervisor.rs",
+            "crates/host-runtime/src/model_execution/backend.rs",
+            "crates/host-runtime/src/model_execution/opencode.rs",
         ]) {
             const repo = tmp();
             git(repo, "init", "-q");

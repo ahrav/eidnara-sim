@@ -917,9 +917,14 @@ loop asks for a reading of the judging's start. It also adds the daemon's
 request producer (`crates/daemon/src/history_summarizer_producer.rs`), which
 writes the judging's system text and empty tool list into the request frame
 it hands to the host runtime; the proxy classifies the request by both, so
-a change to the producer asks for a reading of that frame. The host-runtime
-files that carry the frame to the provider request stay outside the source
-list. `statementText` (`src/evidence/stages.ts`) keeps the
+a change to the producer asks for a reading of that frame. The table also
+adds the host-runtime steps that carry the frame's system text to the Pi and
+OpenCode adapters (`protocol.rs`, `supervisor.rs`, `backend.rs` and
+`opencode.rs` under `crates/host-runtime/src/model_execution/`, beside the
+Pi adapter `pi.rs` and its hook, which every table lists), so a change to
+one of them asks for a reading of the forwarded text. The source list pins
+these listed steps; Pi and the provider client shape the final request body
+past them. `statementText` (`src/evidence/stages.ts`) keeps the
 `<ALSO_IN_MEMORY>` element's lines, which hold no value a literal reader
 takes for a statement's.
 
