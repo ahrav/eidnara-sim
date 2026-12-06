@@ -2367,9 +2367,9 @@ export class HostDriver implements ArmDriver {
     /**
      * Settles the store checks the arm still owes, then stops everything it runs. A failed finish
      * is recorded, so a resume of an otherwise exhausted arm cannot heal it. A finish inside a
-     * session whose `before_close` wait fails (the scheduler's `settle` rejects as the run
-     * stops) completes its teardown and then throws the wait's error with `failed` left null, so
-     * a resume finishes the arm.
+     * session whose `before_close` wait ends on a rejection of the scheduler's `settle` (the run
+     * is stopping) completes its teardown and then throws that rejection with `failed` left
+     * null, so a resume finishes the arm. Every other error of that wait is a failed finish.
      */
     async finish(): Promise<TurnOutcome> {
         let cut: { error: unknown };
@@ -2410,9 +2410,10 @@ export class HostDriver implements ArmDriver {
     }
 
     /**
-     * The stop's steps. Throws the first failure of the teardown, the counter read or the final
-     * store check, and returns the failure of a finish's `before_close` wait, which `finish`
-     * keeps out of the arm's recorded `failed`.
+     * The stop's steps. Throws the first failure of the finish's waits, the teardown, the counter
+     * read or the final store check. Returns the rejection of the scheduler's `settle` in a
+     * finish's `before_close` wait, once the wait's `jobs_unsettled` line is written, which
+     * `finish` keeps out of the arm's recorded `failed`.
      */
     private async halt(checkFinalStore: boolean): Promise<{ error: unknown } | null> {
         // A host open or daemon start in flight settles first, so the stop closes what it opened.
@@ -2434,15 +2435,23 @@ export class HostDriver implements ArmDriver {
             // A finish inside a session gives the plugin's capture drain the same wait as a
             // session end, while the host can still send the `memory.capture.next` that starts
             // the judging.
+            const settle = this.o.settle;
+            const rejections: unknown[] = [];
+            const tracked =
+                settle &&
+                (() =>
+                    settle().catch((caught: unknown) => {
+                        rejections.push(caught);
+                        throw caught;
+                    }));
             try {
-                await this.settleBackground(
-                    "before_close",
-                    this.sessionId,
-                    this.o.settle,
-                    finishMs,
-                );
+                await this.settleBackground("before_close", this.sessionId, tracked, finishMs);
             } catch (caught) {
-                cut = { error: caught };
+                // The settle's own rejection arrives here once its `jobs_unsettled` line is
+                // written; any other error, a failed write of the wait's line among them, is the
+                // finish's failure.
+                if (rejections.includes(caught)) cut = { error: caught };
+                else failure = caught;
             }
         }
         try {

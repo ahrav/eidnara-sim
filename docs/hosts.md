@@ -232,8 +232,11 @@ and reads the capture counters whatever the wait's outcome. A `settle` that
 rejects in that `before_close` wait (the run is stopping) is recorded as
 `jobs_unsettled`; the finish completes its teardown, throws the same error
 to the scheduler, and leaves the arm's `failed` state null, so a resume
-finishes the arm. The finish's own failures (an unread counter generation,
-a failed store archive, a failed teardown) stay recorded as `failed`.
+finishes the arm. That path takes the `settle` callback's own rejection
+alone, once its `jobs_unsettled` line is written. Every other error of the
+wait, a failed write of its line among them, and the finish's own failures
+(an unread counter generation, a failed store archive, a failed teardown)
+stay recorded as `failed`.
 
 Each wait appends one line to `<arm>/background-wait.jsonl`: `session`,
 `at`, `started_wall_ms`, `wall_ms`, `passes` (the readings taken),

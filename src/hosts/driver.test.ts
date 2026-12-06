@@ -1525,6 +1525,42 @@ touch ${escaped}
     });
 
     test.each([
+        ["with the jobs settled", false],
+        ["after the settle rejected", true],
+    ])("a finish inside a session whose before_close line cannot be written %s is a failed finish", async (_, stopping) => {
+        const calls: string[] = [];
+        const daemonFactory = () =>
+            ({
+                ...liveDaemon(calls, []),
+                start: async () => undefined,
+            }) as unknown as DaemonStack;
+        const settle = async () => {
+            if (stopping) throw new HarnessFailure("the run is stopping");
+        };
+        const { driver, armDir, transcripts } = fixture(
+            "eidnara",
+            { p: gitRepo() },
+            { settle, daemonFactory },
+        );
+        await driver.reset();
+        mkdirSync(join(transcripts, "sessions"), { recursive: true });
+        await driver.event(ev("session_start", { session: "s-0003" }));
+        // A directory at the file's path fails the `before_close` append alone: the host's close
+        // removes the directory, so the `finish` wait writes its line.
+        const log = join(armDir, "background-wait.jsonl");
+        mkdirSync(log);
+        traceClose(driver, calls, () => void rmSync(log, { recursive: true }));
+        await expect(driver.finish()).rejects.toThrow("EISDIR");
+        expect(calls.slice(-3)).toEqual(["closed", "live", "capture:30000"]);
+        expect(waits(armDir).map((w) => [w.at, w.outcome])).toEqual([["finish", "settled"]]);
+        expect(JSON.parse(readFileSync(join(armDir, "state.json"), "utf8")).failed).toContain(
+            "EISDIR",
+        );
+        const o = (driver as unknown as { o: DriverOptions }).o;
+        await expect(new HostDriver(o).reap()).rejects.toThrow("failed to finish earlier");
+    });
+
+    test.each([
         ["the job deadline", new DeadlineOverrun("background jobs kept the quiet window open")],
         ["a stopping run", new HarnessFailure("the run is stopping")],
     ])("a finish inside a session whose settle rejects with %s tears the arm down, throws that error and leaves the arm resumable", async (_, stop) => {
