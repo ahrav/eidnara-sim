@@ -480,13 +480,21 @@ export const referenceBuildArms = (q: Qualification): string[] => [
 /**
  * The next revision of `q` with a `builds` section: every run arm with a daemon runs on
  * `current` and is contrasted with the same arm on `reference`. The revision's digest differs
- * from `q`'s, so a scenario compiled under `q` is compiled again under the revision.
+ * from `q`'s, so a scenario compiled under `q` is compiled again under the revision. A `q` that
+ * names builds is bound again only for a new campaign (`newCampaign`), whose seeds the earlier
+ * revision's runs have measured.
  */
 export function bindBuilds(
     q: Qualification,
     current: BuildRef,
     reference: BuildRef,
+    newCampaign = false,
 ): Qualification {
+    if (q.builds && !newCampaign) {
+        throw new Error(
+            `qualification ${q.id} revision ${q.revision} names the builds ${q.builds.current.label} and ${q.builds.reference.label}; a second bind starts a new campaign (--new-campaign)`,
+        );
+    }
     const contrasts = q.arms.run
         .filter((arm) => isArmName(arm) && armProfile(arm).daemon !== null)
         .map((arm) => [arm, arm]);

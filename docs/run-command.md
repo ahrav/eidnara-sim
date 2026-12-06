@@ -456,7 +456,12 @@ git holds the earlier ones. For a campaign with the candidate commit `C`:
    one and the `builds` section, every other value as registered
    (`bindBuilds` in `src/prereg/qualification.ts`). The script validates
    every revision before it writes the first file and prints each new
-   digest; a build outside `AUDITED_BUILDS` is refused.
+   digest; a build outside `AUDITED_BUILDS` is refused. A registration that
+   names builds already is refused too. `--new-campaign` binds it again for
+   a campaign with another candidate; its output line then names the
+   revision and the build it replaces, and the registration's row in the
+   revisions table carries that text, so the table shows that the earlier
+   revision's runs measured the registration's seeds.
 3. A scenario's manifest carries its registration's digest, so each
    scenario of the registration is compiled again and gets a new
    `scenario_hash`; the revisions table of `docs/scenario.md` records each
@@ -468,13 +473,10 @@ git holds the earlier ones. For a campaign with the candidate commit `C`:
 
 The test `the rsw-mem1 registrations keep their registered content at
 every revision` holds each registration to its revision 1 content apart
-from `revision` and `builds`. Two parts of the freeze rest on the
-campaign's procedure. `bind-builds` writes the next revision of a
-registration that already names builds, so the revisions table of
-`docs/scenario.md` is the record of which candidate each revision names
-and of the seeds a revision has measured. A registration names seeds and
-arms, and the campaign's plan file names the run directory of each run, so
-the plan is the record of which runs of a seed a report reads.
+from `revision` and `builds`. One part of the freeze rests on the
+campaign's procedure: a registration names seeds and arms, and the
+campaign's plan file names the run directory of each run, so the plan is
+the record of which runs of a seed a report reads.
 
 `--qualification PCH` (`prereg/PCH.json`, revision 1) is the prompt-caching
 pilot: tier M on Pi over C8H's held-out seed 605 with `host` and `eidnara`

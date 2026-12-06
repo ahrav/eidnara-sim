@@ -1224,7 +1224,14 @@ test("a revision that binds a campaign's builds runs the eidnara arm on the cand
     for (const id of RSW_MEM1) {
         const q = loadQualification(id);
         const tier = loadPrereg(q.tier);
-        const bound = bindBuilds(q, candidate, w15);
+        const bound = bindBuilds(q, candidate, w15, q.builds !== undefined);
+        expect(() => bindBuilds(bound, third, w15)).toThrow(
+            `qualification ${id} revision ${bound.revision} names the builds eval/w9 and eval/w15; a second bind starts a new campaign (--new-campaign)`,
+        );
+        expect(bindBuilds(bound, third, w15, true)).toMatchObject({
+            revision: bound.revision + 1,
+            builds: { current: third, reference: w15 },
+        });
         expect(validateQualification(bound, tier)).toEqual([]);
         expect(bound.revision).toBe(q.revision + 1);
         expect(bound.builds).toEqual({
@@ -1249,10 +1256,10 @@ test("a revision that binds a campaign's builds runs the eidnara arm on the cand
         );
         // A candidate enters `AUDITED_BUILDS` before a revision can name it.
         const unaudited = { label: "rsw-mem1/half", commit: "1".repeat(40) };
-        expect(validateQualification(bindBuilds(q, unaudited, w15), tier)).toEqual([
+        expect(validateQualification(bindBuilds(q, unaudited, w15, true), tier)).toEqual([
             `builds.current: ${unaudited.commit} is not an audited build`,
         ]);
-        expect(validateQualification(bindBuilds(q, w15, w15), tier)).toEqual([
+        expect(validateQualification(bindBuilds(q, w15, w15, true), tier)).toEqual([
             "builds.reference: names the current build",
         ]);
     }

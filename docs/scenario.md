@@ -683,7 +683,10 @@ runs with a `builds` section that names its candidate build and `eval/w15`
 (`docs/run-command.md`, Freezing a build revision); the revision changes
 each scenario's hash and no other value of the scenario, and the freeze
 adds one row per registration at the top of the revisions table, which
-holds each revision's digest and scenario hashes.
+holds each revision's digest and scenario hashes. A registration that
+names builds is bound again only for a new campaign
+(`bind-builds.ts --new-campaign`); the current-build cell of that row names
+the revision and build it replaces, whose runs measured the same seeds.
 
 | Registration | Seed | `scenario_hash` | Events | Largest BM25 ratio | Largest cosine |
 |---|---|---|---|---|---|
