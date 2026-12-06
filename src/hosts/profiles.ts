@@ -699,12 +699,16 @@ const WM_PROBES = [
 const BLOCK_ORDER = "crates/daemon/src/block_order.rs";
 const BLOCK_ORDER_JUDGING = "crates/daemon/src/block_order/judging.rs";
 const CAPTURE_DRAIN = "packages/opencode-plugin/src/shared/memory-capture.ts";
+const REQUEST_PRODUCER = "crates/daemon/src/history_summarizer_producer.rs";
 /**
- * The files the judging probes of the `eval/w15` build read, and the plugin's capture drain
- * (`flushMemoryCapture`): the daemon starts a judging run in its answer to the drain's
- * `memory.capture.next` on a drained queue, so the drain's loop decides when a run starts.
+ * The files the judging probes of the `eval/w15` build read, the plugin's capture drain
+ * (`flushMemoryCapture`), and the daemon's request producer. The daemon starts a judging run in
+ * its answer to the drain's `memory.capture.next` on a drained queue, so the drain's loop decides
+ * when a run starts. The producer (`session_send_frame`, `push_json_system`) writes the judging's
+ * system text and empty tool list into the request frame it hands to the host runtime, and
+ * `classifyComponent` reads both from the request the proxy receives.
  */
-const W15_SOURCES = [BLOCK_ORDER, BLOCK_ORDER_JUDGING, CAPTURE_DRAIN];
+const W15_SOURCES = [BLOCK_ORDER, BLOCK_ORDER_JUDGING, CAPTURE_DRAIN, REQUEST_PRODUCER];
 const BEFORE_W15_PROBES = [
     probe("block_order_judging", "crates/daemon/src/lib.rs", "block_order", false),
 ];

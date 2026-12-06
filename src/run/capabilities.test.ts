@@ -818,22 +818,26 @@ describe("audited daemon capabilities", () => {
         );
     });
 
-    test("a change to the plugin's capture drain alone asks for a reading of that file and refuses the run", () => {
-        const repo = tmp();
-        git(repo, "init", "-q");
-        const drain = "packages/opencode-plugin/src/shared/memory-capture.ts";
-        const head = commit(repo, drain, "a\n");
-        const record = { ...DAEMON_VARIANTS["direct-host-fixture"], probes: [] };
-        const variants = { "direct-host-fixture": record };
-        const audited = [{ commit: head, label: "test", variants }];
-        expect(requireAuditedVariants(repo, ["eidnara"], audited)?.label).toBe("test");
-        const edited = commit(repo, drain, "b\n");
-        const report = auditEidnara(repo, edited, head, variants);
-        expect(report.verdict).toBe("reread");
-        expect(report.variants[0]?.changed).toEqual([drain]);
-        expect(() => requireAuditedVariants(repo, ["eidnara"], audited)).toThrow(
-            /direct-host-fixture capabilities were read at .*shared\/memory-capture.ts changed since/,
-        );
+    test("a change to the plugin's capture drain alone, or to the daemon's request producer alone, asks for a reading of that file and refuses the run", () => {
+        for (const source of [
+            "packages/opencode-plugin/src/shared/memory-capture.ts",
+            "crates/daemon/src/history_summarizer_producer.rs",
+        ]) {
+            const repo = tmp();
+            git(repo, "init", "-q");
+            const head = commit(repo, source, "a\n");
+            const record = { ...DAEMON_VARIANTS["direct-host-fixture"], probes: [] };
+            const variants = { "direct-host-fixture": record };
+            const audited = [{ commit: head, label: "test", variants }];
+            expect(requireAuditedVariants(repo, ["eidnara"], audited)?.label).toBe("test");
+            const edited = commit(repo, source, "b\n");
+            const report = auditEidnara(repo, edited, head, variants);
+            expect(report.verdict).toBe("reread");
+            expect(report.variants[0]?.changed).toEqual([source]);
+            expect(() => requireAuditedVariants(repo, ["eidnara"], audited)).toThrow(
+                `direct-host-fixture capabilities were read at ${head} (test), and ${source} changed since`,
+            );
+        }
     });
 
     test("a clone binds the registered build its sources match, and a build without the arm's variant is passed over", () => {
