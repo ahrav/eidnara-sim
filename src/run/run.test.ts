@@ -1416,7 +1416,8 @@ describe("run inputs", () => {
             { commit: candidate as string, label: "candidate", variants: DAEMON_VARIANTS },
             { commit: reference as string, label: "reference", variants: DAEMON_VARIANTS },
         ];
-        const unfrozen = loadQualification("RMS");
+        const { builds: _, ...registered } = loadQualification("RMS");
+        const unfrozen = { ...registered, revision: 1 };
         const frozen = {
             ...unfrozen,
             revision: unfrozen.revision + 1,
