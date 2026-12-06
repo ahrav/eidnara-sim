@@ -609,7 +609,11 @@ current one and a reference, so one arm on each is a registered contrast
 
 A run binds the first registered build whose commit its build clone holds,
 whose table registers every daemon variant its arms run, and whose copies of
-those variants' source files match the clone's working tree. The manifest
+those variants' source files match the clone's working tree. Two builds
+whose listed sources are equal bind alike by that rule, so a run under a
+qualification with a `builds` section binds by identity: the registered
+build whose commit is the clone's `HEAD`, with the same variant and source
+checks, and a clone at any other commit is refused. The manifest
 records the bound build as `eidnara_build` (`commit`, `label`, and the
 capability values of each variant the arms run), a resume must bind the same
 build, and the arm's evidence is checked against that build's values. One

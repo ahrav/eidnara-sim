@@ -28,6 +28,7 @@ import {
     armConfigs,
     armOrder,
     bindEidnaraBuild,
+    bindRegisteredBuild,
     corpusIdentity,
     faultOverride,
     loadManifest,
@@ -1393,6 +1394,66 @@ describe("run inputs", () => {
         expect(() => bindEidnaraBuild(repo, ["eidnara-hybrid"], builds)).toThrow(
             /ref \(.*\) registers no direct-host-fixture-fused variant/,
         );
+    });
+
+    test("a registration that names its builds binds the build at the clone's HEAD, and a campaign registration that names none refuses a daemon arm", () => {
+        const repo = dir();
+        const git = (...args: string[]) => {
+            const r = Bun.spawnSync(["git", "-C", repo, ...args], { stderr: "pipe" });
+            if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+            return r.stdout.toString().trim();
+        };
+        const commit = (text: string) => {
+            writeFileSync(join(repo, "README.md"), text);
+            git("add", "-A");
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c");
+            return git("rev-parse", "HEAD");
+        };
+        git("init", "-q");
+        // Three commits with equal audited sources: the reference, the candidate, and a third.
+        const [reference, candidate, third] = ["reference\n", "candidate\n", "third\n"].map(commit);
+        const builds = [
+            { commit: candidate as string, label: "candidate", variants: DAEMON_VARIANTS },
+            { commit: reference as string, label: "reference", variants: DAEMON_VARIANTS },
+        ];
+        const unfrozen = loadQualification("RMS");
+        const frozen = {
+            ...unfrozen,
+            revision: unfrozen.revision + 1,
+            builds: {
+                current: { commit: candidate as string, label: "candidate" },
+                reference: { commit: reference as string, label: "reference" },
+                contrasts: [["eidnara", "eidnara"]],
+            },
+        };
+        const bound = (q: typeof unfrozen | null, order: string[]) =>
+            bindRegisteredBuild(repo, q, order, builds)?.label ?? null;
+        // The clone holds all three commits, and the sources match both builds at each HEAD.
+        expect(bound(null, ["eidnara"])).toBe("candidate");
+        expect(() => bound(frozen, ["host", "eidnara"])).toThrow(
+            `is at commit ${third}, which is the commit of no audited build`,
+        );
+        expect(bound(frozen, ["host"])).toBeNull();
+        git("checkout", "-q", reference as string);
+        expect(bound(frozen, ["eidnara"])).toBe("reference");
+        expect(() => bound(frozen, ["host", "eidnara"])).toThrow(
+            "runs eidnara on its reference build reference",
+        );
+        git("checkout", "-q", candidate as string);
+        expect(bound(frozen, ["host", "eidnara"])).toBe("candidate");
+        // An uncommitted edit to an audited source refuses the build at HEAD.
+        const source = DAEMON_VARIANTS["direct-host-fixture"].sources[0] as string;
+        mkdirSync(join(repo, source, ".."), { recursive: true });
+        writeFileSync(join(repo, source), "edited\n");
+        git("add", "-A");
+        expect(() => bound(frozen, ["eidnara"])).toThrow(`${source} changed since`);
+        git("reset", "-q", "--hard");
+        // Revision 1 of a campaign registration names no build.
+        expect(() => bound(unfrozen, ["eidnara"])).toThrow(
+            "qualification RMS revision 1 names no build; freeze a build revision (scripts/bind-builds.ts) before a run with a daemon arm",
+        );
+        expect(bound(unfrozen, ["host"])).toBeNull();
+        expect(bound({ ...unfrozen, id: "Q" }, ["eidnara"])).toBe("candidate");
     });
 
     test("a resume is refused when an executable's content changed, whatever its version", async () => {

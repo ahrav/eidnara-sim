@@ -401,16 +401,20 @@ build against the `eval/w15` build (`5820ee202`) at tier S on Pi with
 search route, the contrast `eidnara` against `host`, W5S's control, its
 no-source control, and its harm probes. They name no side model. Revision
 1 names no build, since a campaign's candidate commit exists only when
-the campaign starts. Before a campaign's first measured run, the next
+the campaign starts. Under a revision that names no build, a run of these
+six registrations with a daemon arm is refused (`buildRefusal` in
+`src/prereg/qualification.ts`), while a `host` run and scenario
+compilation are admitted. Before a campaign's first measured run, the next
 revision of each registration it runs is frozen with a `builds` section
 (Freezing a build revision, below): `current` is the candidate,
 `reference` is `eval/w15`, and the one contrast is `eidnara` on the
 candidate against `eidnara` on `eval/w15`. A seed is three runs launched
 together: `host`, which binds no build, `eidnara` on `eval/w15`, and
-`eidnara` on the candidate; each `eidnara` run binds its build through
-the run's own `config` (Campaign supervisor, below), the run's manifest
-records it, and a run whose build clone holds any third audited build is
-refused. The `host` run takes the `config` of the `eval/w15` runs, so
+`eidnara` on the candidate; each `eidnara` run binds the registered build
+whose commit is the `HEAD` of the build clone that the run's own `config`
+names (Campaign supervisor, below), the run's manifest records it, and a
+run whose build clone is at any other commit is refused, a clone with the
+same audited sources included. The `host` run takes the `config` of the `eval/w15` runs, so
 its manifest records the `eval/w15` checkout and binaries. Each run holds
 one arm, so `grade-run` skips its P7 items (`docs/grading.md`), and
 `scripts/p7-pair.ts`, which requires the execution identities of its two
@@ -464,7 +468,13 @@ git holds the earlier ones. For a campaign with the candidate commit `C`:
 
 The test `the rsw-mem1 registrations keep their registered content at
 every revision` holds each registration to its revision 1 content apart
-from `revision` and `builds`.
+from `revision` and `builds`. Two parts of the freeze rest on the
+campaign's procedure. `bind-builds` writes the next revision of a
+registration that already names builds, so the revisions table of
+`docs/scenario.md` is the record of which candidate each revision names
+and of the seeds a revision has measured. A registration names seeds and
+arms, and the campaign's plan file names the run directory of each run, so
+the plan is the record of which runs of a seed a report reads.
 
 `--qualification PCH` (`prereg/PCH.json`, revision 1) is the prompt-caching
 pilot: tier M on Pi over C8H's held-out seed 605 with `host` and `eidnara`

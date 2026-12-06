@@ -1234,6 +1234,12 @@ test("a revision that binds a campaign's builds runs the eidnara arm on the cand
         });
         expect(qualificationHash(bound)).not.toBe(qualificationHash(q));
         expect({ ...bound, revision: q.revision, builds: q.builds } as typeof q).toEqual(q);
+        // A revision that names no build admits the `host` run and refuses a daemon arm.
+        const { builds: _, ...unbound } = bound;
+        expect(buildRefusal(unbound, null, ["host"])).toBeNull();
+        expect(buildRefusal(unbound, w15, ["eidnara"])).toBe(
+            `qualification ${id} revision ${bound.revision} names no build; freeze a build revision (scripts/bind-builds.ts) before a run with a daemon arm`,
+        );
         // A seed is three runs: `host`, which binds no build, and `eidnara` on each build.
         expect(buildRefusal(bound, null, ["host"])).toBeNull();
         expect(buildRefusal(bound, candidate, ["eidnara"])).toBeNull();

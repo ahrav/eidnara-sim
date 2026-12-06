@@ -2623,11 +2623,16 @@ function captureMismatches(profile: ArmProfile, o: ArmObservation): string[] {
  * source that fixes those variants' capabilities match the clone's working tree. With no such
  * build the recorded capabilities may describe another daemon than the one built, and the run
  * stops before it starts one. A run whose arms use no daemon binds none.
+ *
+ * Two builds whose listed sources are equal bind alike by that rule. `atHead` binds by identity
+ * for a registration that names its builds by commit: the candidates are the registered builds
+ * whose commit is the clone's `HEAD`, and a clone at any other commit is refused.
  */
 export function requireAuditedVariants(
     checkout: string,
     arms: readonly string[],
     builds: readonly AuditedBuild[] = AUDITED_BUILDS,
+    atHead = false,
 ): AuditedBuild | null {
     const variants = [
         ...new Set(arms.map((a) => armProfile(a).daemon).filter((v) => v !== null)),
@@ -2651,8 +2656,18 @@ export function requireAuditedVariants(
         }
         return null;
     };
+    let candidates = builds;
+    if (atHead) {
+        const head = git(["rev-parse", "--verify", "HEAD^{commit}"]).stdout.toString().trim();
+        candidates = builds.filter((build) => build.commit === head);
+        if (candidates.length === 0) {
+            throw new Error(
+                `${checkout} is at commit ${head || "(unread)"}, which is the commit of no audited build; a registration that names its builds binds the audited build at the clone's HEAD`,
+            );
+        }
+    }
     const refusals: string[] = [];
-    for (const build of builds) {
+    for (const build of candidates) {
         const why = refusal(build);
         if (why !== null) {
             refusals.push(why);
