@@ -1366,6 +1366,12 @@ test("the background waits are counted from background-wait.jsonl by boundary an
             wait("before_close", "jobs_unsettled", { error: "DeadlineOverrun: jobs stayed open" }),
             wait("before_close", "unconfirmed", { resumed: true }),
             wait("after_close", "settled", { resumed: true }),
+            // `readBackgroundWaits` counts each of these five lines as unreadable and reads on.
+            wait("before_close", "deadline", { at: { toString: null } }),
+            wait("before_close", "deadline", { at: ["before_close"] }),
+            "null",
+            "7",
+            "[]",
             wait("before_close", "deadline", { session: "s-2" }),
             wait("after_close", "read_failed", { session: "s-2", error: "Error: control closed" }),
             wait("finish", "settled", { session: null }),
@@ -1388,7 +1394,7 @@ test("the background waits are counted from background-wait.jsonl by boundary an
             read_failed: 1,
         },
         resumed: 2,
-        unreadable: 2,
+        unreadable: 7,
         first_errors: ["DeadlineOverrun: jobs stayed open", "Error: control closed"],
     });
     // `armMismatches` returns the same list with and without `background_waits`.

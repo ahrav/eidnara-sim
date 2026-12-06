@@ -169,11 +169,11 @@ export function readBackgroundWaits(path: string): BackgroundWaitObservation {
             out.unreadable++;
             return;
         }
-        const at = record?.at as BackgroundWaitRecord["at"];
+        const at = record?.at;
         const outcome = record?.outcome as BackgroundWaitRecord["outcome"];
         const error = record?.error;
         if (
-            !Object.hasOwn(out.by_at, at) ||
+            !(at === "before_close" || at === "after_close" || at === "finish") ||
             !BACKGROUND_OUTCOMES.includes(outcome) ||
             !(error === null || typeof error === "string") ||
             !(record.resumed === undefined || record.resumed === true)

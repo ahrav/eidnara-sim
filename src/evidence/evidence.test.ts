@@ -1490,7 +1490,14 @@ test("evidence-run reads a run directory and writes only under --out", () => {
         });
     writeFileSync(
         join(dir, "eidnara", "background-wait.jsonl"),
-        `${wait("before_close", "deadline")}\n${wait("after_close", "settled")}\n`,
+        [
+            // `loadRun` counts the two lines whose `at` is an object and an array as unreadable.
+            JSON.stringify({ ...JSON.parse(wait("finish", "settled")), at: { toString: null } }),
+            JSON.stringify({ ...JSON.parse(wait("finish", "settled")), at: ["finish"] }),
+            wait("before_close", "deadline"),
+            wait("after_close", "settled"),
+            "",
+        ].join("\n"),
     );
     writeFileSync(
         join(dir, "requests.jsonl"),
@@ -1632,7 +1639,7 @@ test("evidence-run reads a run directory and writes only under --out", () => {
         `| run | eidnara | off | later_statement 1 | 0 | 0 quota lines; projects at quota: no reading | 0 | chat_model: 0 keep, 1 flagged (${haiku}) | 0 | 0 | 0 | disputed 1 | 0 left for a reader, 0 unapplied | 0 | 1 steps (1 at session ends, 0 before clock advances), 2 runs settled, 2.5 s in all, 2.5 s the longest, 0 with an error | 0 | memory_reviewer_stage1 1 | no reading |`,
     );
     expect(report).toContain(
-        "| run | eidnara | 2 (1 before a close, 1 after a close, 0 at the finish) | settled 1, deadline 1 | 0 | 0 |",
+        "| run | eidnara | 2 (1 before a close, 1 after a close, 0 at the finish) | settled 1, deadline 1 | 0 | 2 |",
     );
     expect(report).toContain("| run | eidnara | q-1 | P1 | fail |");
     // The loaded records hold each request's digest and length; the log supplies the part ids.
