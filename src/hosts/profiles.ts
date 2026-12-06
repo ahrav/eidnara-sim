@@ -702,13 +702,15 @@ const CAPTURE_DRAIN = "packages/opencode-plugin/src/shared/memory-capture.ts";
 const REQUEST_PRODUCER = "crates/daemon/src/history_summarizer_producer.rs";
 /**
  * The host runtime's steps between the daemon's request frame and its Pi and OpenCode adapters:
- * the frame's decoder (`protocol.rs`, `params.system`), the supervisor that copies the system
- * text into the backend request, the helper that reads the text's first-line directive
- * (`backend.rs`, `plain_system`), and the OpenCode adapter. `BEHAVIOUR_SOURCES` lists the Pi
- * adapter and its hook.
+ * the frame's decoder (`protocol.rs`, `params.system`), the dispatcher that passes a decoded
+ * `Request::Send` to the supervisor (`mod.rs`), the supervisor that copies the system text into
+ * the backend request, the helper that reads the text's first-line directive (`backend.rs`,
+ * `plain_system`), and the OpenCode adapter. `BEHAVIOUR_SOURCES` lists the Pi adapter and its
+ * hook.
  */
 const SYSTEM_TEXT_FORWARDING = [
     "crates/host-runtime/src/model_execution/protocol.rs",
+    "crates/host-runtime/src/model_execution/mod.rs",
     "crates/host-runtime/src/model_execution/supervisor.rs",
     "crates/host-runtime/src/model_execution/backend.rs",
     "crates/host-runtime/src/model_execution/opencode.rs",

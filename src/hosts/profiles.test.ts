@@ -451,6 +451,7 @@ test("the w15 build adds the block-order judging to the wM table, with the liven
             "packages/opencode-plugin/src/shared/memory-capture.ts",
             "crates/daemon/src/history_summarizer_producer.rs",
             "crates/host-runtime/src/model_execution/protocol.rs",
+            "crates/host-runtime/src/model_execution/mod.rs",
             "crates/host-runtime/src/model_execution/supervisor.rs",
             "crates/host-runtime/src/model_execution/backend.rs",
             "crates/host-runtime/src/model_execution/opencode.rs",
