@@ -48,6 +48,7 @@ import {
     runPriceTable,
     runSteps,
     treeIdentity,
+    waitsOnBackground,
 } from "./run";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -1367,6 +1368,15 @@ describe("run inputs", () => {
             "system-and-message",
         );
         expect(bindEidnaraBuild(repo, ["host"], builds)).toBeNull();
+        // `waitsOnBackground` is true where the arm's daemon variant has `block_order_judging` on
+        // the bound build: the driver waits at each session end for that build's judging call.
+        const before = bindEidnaraBuild(repo, ["host", "eidnara"], earlier);
+        expect(bound?.capabilities["direct-host-fixture"]?.block_order_judging).toBe(true);
+        expect(before?.capabilities["direct-host-fixture"]?.block_order_judging).toBe(false);
+        expect(waitsOnBackground("eidnara", bound)).toBe(true);
+        expect(waitsOnBackground("eidnara", before)).toBe(false);
+        expect(waitsOnBackground("host", bound)).toBe(false);
+        expect(waitsOnBackground("eidnara", null)).toBe(false);
         // A variant on the bound build that lacks what the arm declares refuses the run.
         const gapped = [
             {

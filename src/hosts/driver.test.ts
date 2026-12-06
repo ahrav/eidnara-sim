@@ -43,6 +43,7 @@ import {
     type SimHost,
 } from "./arms";
 import {
+    type BackgroundWaitRecord,
     createNoFollow,
     type DriverOptions,
     expandTemplate,
@@ -1027,38 +1028,96 @@ touch ${escaped}
         return made;
     };
 
-    test("a session end waits until neither the summarizer nor the judging is live, settling the open jobs before each reading", async () => {
-        const calls: string[] = [];
-        const summarizer = [true, false, false];
-        const judging = [true, false];
+    /**
+     * The stack of a build with the judging. Each reading logs its control and takes the next
+     * value of its list; an empty list reads idle.
+     */
+    const liveStack = (calls: string[], summarizer: boolean[], judging: boolean[]) => {
         const stack = new DaemonStack({ arm: "eidnara" } as DaemonContext);
-        (stack as unknown as { stack: unknown }).stack = {
-            child: { pid: PID + 10 },
-            historySummarizerLive: async () => {
+        const inner = {
+            child: { pid: PID + 10 } as { pid: number } | null,
+            historySummarizerLive: async (): Promise<boolean> => {
                 calls.push("summarizer");
-                return summarizer.shift();
+                return summarizer.shift() ?? false;
             },
-            blockOrderJudgingLive: async () => {
+            blockOrderJudgingLive: async (): Promise<boolean> => {
                 calls.push("judging");
-                return judging.shift();
+                return judging.shift() ?? false;
             },
         };
-        const { driver } = ending("eidnara", stack, calls);
-        expect(await driver.event(ev("session_end", { id: "e-1", session: "s-0001" }))).toEqual({});
-        expect(calls).toEqual([
-            "settle",
-            "summarizer",
-            "settle",
-            "summarizer",
-            "judging",
-            "settle",
-            "summarizer",
-            "judging",
+        (stack as unknown as { stack: unknown }).stack = inner;
+        return { stack, inner };
+    };
+    /** A fake daemon whose liveness reading logs `live` and takes the next judging value. */
+    const liveDaemon = (calls: string[], judging: boolean[]) =>
+        Object.assign(reviewing(calls), {
+            reportsLiveness: true,
+            backgroundLive: async () => {
+                calls.push("live");
+                return { summarizer: false, judging: judging.shift() ?? false };
+            },
+        });
+    const waits = (armDir: string): BackgroundWaitRecord[] =>
+        readFileSync(join(armDir, "background-wait.jsonl"), "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line));
+    /** Logs `closed` once the host's close has completed; `onStart` runs as the close begins. */
+    const traceClose = (driver: HostDriver, calls: string[], onStart = () => undefined) => {
+        const host = driver.host as unknown as FakeHost;
+        const close = host.closeSession.bind(host);
+        host.closeSession = async () => {
+            onStart();
+            await Bun.sleep(0);
+            await close();
+            calls.push("closed");
+        };
+    };
+    const end1 = ev("session_end", { id: "e-1", session: "s-0001" });
+
+    test("a session end waits with the host session open for the judging its capture drain starts, and again after the close", async () => {
+        const calls: string[] = [];
+        const judging: boolean[] = [];
+        const { stack } = liveStack(calls, [true], judging);
+        // The plugin's drain sends its last `memory.capture.next` in the quiet window after its
+        // capture call, while the host session is open; the daemon then runs the judging.
+        let open = true;
+        let sent = false;
+        const settle = async () => {
+            calls.push("settle");
+            if (open && !sent) {
+                sent = true;
+                judging.push(true, true);
+            }
+        };
+        const { driver, armDir } = ending("eidnara", stack, calls, { settle, backgroundPollMs: 1 });
+        traceClose(driver, calls, () => {
+            open = false;
+        });
+        expect(await driver.event(end1)).toEqual({});
+        const pass = ["settle", "summarizer", "judging"];
+        expect(calls).toEqual([...pass, ...pass, ...pass, "closed", ...pass]);
+        expect(
+            waits(armDir).map((w) => [
+                w.session,
+                w.at,
+                w.passes,
+                w.summarizer_live,
+                w.judging_live,
+                w.outcome,
+            ]),
+        ).toEqual([
+            ["s-0001", "before_close", 3, 1, 2, "settled"],
+            ["s-0001", "after_close", 1, 0, 0, "settled"],
         ]);
-        expect((driver.host as unknown as FakeHost).closed).toBe(1);
+        expect(waits(armDir)[0]).toMatchObject({
+            error: null,
+            daemon: { pid: PID + 10, start: "fake" },
+        });
+        expect(waits(armDir)[0]).not.toHaveProperty("resumed");
     });
 
-    test("a session end on a build whose stack exposes no judging control settles nothing and reads no control", async () => {
+    test("a session end on a build whose stack exposes no judging control settles nothing, reads no control and writes no record", async () => {
         const calls: string[] = [];
         const stack = new DaemonStack({ arm: "eidnara" } as DaemonContext);
         (stack as unknown as { stack: unknown }).stack = {
@@ -1068,9 +1127,250 @@ touch ${escaped}
                 return true;
             },
         };
-        const { driver } = ending("eidnara", stack, calls);
-        expect(await driver.event(ev("session_end", { id: "e-1", session: "s-0001" }))).toEqual({});
+        const { driver, armDir } = ending("eidnara", stack, calls);
+        expect(await driver.event(end1)).toEqual({});
         expect(calls).toEqual([]);
+        expect(existsSync(join(armDir, "background-wait.jsonl"))).toBe(false);
+    });
+
+    test("a wait whose budget ends with the judging live records the deadline, takes no further reading, and the session end returns", async () => {
+        const calls: string[] = [];
+        const { stack } = liveStack(calls, [], Array(100_000).fill(true));
+        const { driver, armDir } = ending("eidnara", stack, calls, {
+            backgroundSettleMs: 40,
+            backgroundPollMs: 5,
+        });
+        expect(await driver.event(end1)).toEqual({});
+        const recorded = waits(armDir);
+        expect(recorded.map((w) => [w.at, w.outcome])).toEqual([
+            ["before_close", "deadline"],
+            ["after_close", "deadline"],
+        ]);
+        for (const w of recorded) {
+            expect(w.passes).toBeGreaterThan(0);
+            expect(w.judging_live).toBe(w.passes);
+            expect(w.wall_ms - w.started_wall_ms).toBeGreaterThanOrEqual(40);
+        }
+        // Each wait settles the jobs once more than it reads: the pass past the budget reads nothing.
+        const passes = recorded.reduce((n, w) => n + w.passes, 0);
+        expect(calls.filter((c) => c === "judging")).toHaveLength(passes);
+        expect(calls.filter((c) => c === "settle")).toHaveLength(passes + 2);
+    });
+
+    test("the reviewer's drain follows both waits, and a wait takes no reading while a review drain is unanswered", async () => {
+        const calls: string[] = [];
+        const { stack, inner } = liveStack(calls, [], []);
+        Object.assign(inner, {
+            reviewDrain: () => {
+                calls.push("drain");
+                return new Promise<number>(() => undefined);
+            },
+        });
+        const { driver, armDir } = ending("eidnara-reviewer", stack, calls, { reviewDrainMs: 20 });
+        traceClose(driver, calls);
+        expect(await driver.event(end1)).toEqual({});
+        const pass = ["settle", "summarizer", "judging"];
+        expect(calls).toEqual([...pass, "closed", ...pass, "settle", "drain"]);
+        calls.length = 0;
+        expect(await driver.event(ev("session_end", { id: "e-2", session: "s-0002" }))).toEqual({});
+        expect(calls).toEqual(["settle", "closed", "settle", "settle"]);
+        expect(waits(armDir).map((w) => [w.session, w.at, w.passes, w.outcome])).toEqual([
+            ["s-0001", "before_close", 1, "settled"],
+            ["s-0001", "after_close", 1, "settled"],
+            ["s-0002", "before_close", 0, "drain_unanswered"],
+            ["s-0002", "after_close", 0, "drain_unanswered"],
+        ]);
+    });
+
+    test("a liveness reading that fails on a running daemon is recorded, and the session end returns", async () => {
+        const calls: string[] = [];
+        const { stack, inner } = liveStack(calls, [], []);
+        inner.historySummarizerLive = async () => {
+            calls.push("summarizer");
+            throw new Error("fixture control request timed out after 5000 ms");
+        };
+        const { driver, armDir, exits } = ending("eidnara", stack, calls);
+        traceClose(driver, calls);
+        expect(await driver.event(end1)).toEqual({});
+        expect(calls).toEqual(["settle", "summarizer", "closed", "settle", "summarizer"]);
+        expect(exits).toEqual([]);
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome, w.error])).toEqual([
+            [
+                "before_close",
+                0,
+                "read_failed",
+                "Error: fixture control request timed out after 5000 ms",
+            ],
+            [
+                "after_close",
+                0,
+                "read_failed",
+                "Error: fixture control request timed out after 5000 ms",
+            ],
+        ]);
+    });
+
+    test("a liveness reading that fails because the daemon exited ends the wait, and the session end reports the exit", async () => {
+        const calls: string[] = [];
+        const { stack, inner } = liveStack(calls, [], []);
+        inner.historySummarizerLive = async () => {
+            calls.push("summarizer");
+            inner.child = null;
+            throw new Error("fixture control client is closed");
+        };
+        const { driver, armDir, exits } = ending("eidnara", stack, calls);
+        traceClose(driver, calls);
+        expect(await driver.event(end1)).toEqual({});
+        // The wait after the close sends no control request to a daemon that is gone.
+        expect(calls).toEqual(["settle", "summarizer", "closed"]);
+        expect(exits).toEqual([{ after: "e-1" }]);
+        expect(waits(armDir).map((w) => [w.at, w.outcome, w.daemon])).toEqual([
+            ["before_close", "daemon_gone", null],
+        ]);
+    });
+
+    test("a wait reads the controls once a daemon restart in flight has ended", async () => {
+        const calls: string[] = [];
+        const { stack, inner } = liveStack(calls, [], []);
+        let ready = false;
+        inner.historySummarizerLive = async () => {
+            calls.push("summarizer");
+            if (!ready) throw new Error("the fixture control is not connected");
+            return false;
+        };
+        const { driver, armDir } = ending("eidnara", stack, calls);
+        (driver as unknown as { restarting: Promise<unknown> }).restarting = Bun.sleep(30).then(
+            () => {
+                ready = true;
+            },
+        );
+        expect(await driver.event(end1)).toEqual({});
+        expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome])).toEqual([
+            ["before_close", 1, "settled"],
+            ["after_close", 1, "settled"],
+        ]);
+    });
+
+    test("the finish reads the liveness controls until the judging ended, then the capture counters", async () => {
+        const calls: string[] = [];
+        const { driver, armDir } = ending("eidnara", liveDaemon(calls, [true]), calls, {
+            backgroundPollMs: 1,
+        });
+        await driver.finish();
+        // The finish between sessions settles no job: the scheduler's settle belongs to an open turn.
+        expect(calls).toEqual(["live", "live", "capture:30000"]);
+        expect(
+            waits(armDir).map((w) => [w.session, w.at, w.passes, w.judging_live, w.outcome]),
+        ).toEqual([[null, "finish", 2, 1, "settled"]]);
+    });
+
+    test("a finish whose judging outlives the wait's budget records the deadline, stops reading, and still reads the capture counters", async () => {
+        const calls: string[] = [];
+        const { driver, armDir } = ending(
+            "eidnara",
+            liveDaemon(calls, Array(100_000).fill(true)),
+            calls,
+            { backgroundSettleMs: 30, backgroundPollMs: 5 },
+        );
+        await driver.finish();
+        const [wait] = waits(armDir);
+        expect(wait).toMatchObject({
+            at: "finish",
+            outcome: "deadline",
+            judging_live: wait?.passes,
+        });
+        expect(calls.filter((c) => c === "live")).toHaveLength(wait?.passes ?? -1);
+        expect(calls.at(-1)).toBe("capture:30000");
+        expect(captureRecord(armDir)).toMatchObject({ error: null, unread_generations: 0 });
+    });
+
+    test("a finish inside a session waits for the judging before the host closes", async () => {
+        const calls: string[] = [];
+        const daemonFactory = () =>
+            ({
+                ...liveDaemon(calls, [true]),
+                start: async () => undefined,
+            }) as unknown as DaemonStack;
+        const settle = async () => void calls.push("settle");
+        const { driver, armDir, transcripts } = fixture(
+            "eidnara",
+            { p: gitRepo() },
+            { settle, daemonFactory, backgroundPollMs: 1 },
+        );
+        await driver.reset();
+        mkdirSync(join(transcripts, "sessions"), { recursive: true });
+        await driver.event(ev("session_start", { session: "s-0003" }));
+        traceClose(driver, calls);
+        await driver.finish();
+        expect(calls).toEqual([
+            "settle",
+            "live",
+            "settle",
+            "live",
+            "closed",
+            "live",
+            "capture:30000",
+        ]);
+        expect(waits(armDir).map((w) => [w.session, w.at, w.outcome])).toEqual([
+            ["s-0003", "before_close", "settled"],
+            ["s-0003", "finish", "settled"],
+        ]);
+    });
+
+    test("a session end whose wait the job deadline cut is recorded, and the resume delivers it to a reopened session and marks its waits", async () => {
+        const calls: string[] = [];
+        const overrun = new DeadlineOverrun(
+            "background jobs kept the quiet window open past 1200000 ms",
+        );
+        let stuck = true;
+        const settle = async () => {
+            calls.push("settle");
+            if (stuck) throw overrun;
+        };
+        const daemonFactory = () =>
+            ({ ...liveDaemon(calls, []), start: async () => undefined }) as unknown as DaemonStack;
+        const { driver, armDir, hosts, transcripts } = fixture(
+            "eidnara",
+            { p: gitRepo() },
+            { settle, daemonFactory, waitsOnBackground: true },
+        );
+        const o = (driver as unknown as { o: DriverOptions }).o;
+        const resumed = new HostDriver(o);
+        // A scenario's `session_end` names its session and no project, so a driver with no open
+        // session refuses it.
+        const { project: _, ...end } = ev("session_end", { session: "s-0003" });
+        try {
+            await driver.reset();
+            mkdirSync(join(transcripts, "sessions"), { recursive: true });
+            await driver.event(ev("session_start", { session: "s-0003" }));
+            await expect(driver.event(end)).rejects.toBe(overrun);
+            await driver.stop();
+            // The driver tells the scheduler that each of its session ends owes the wait, so the
+            // resume reopens the session and delivers this one again.
+            expect(driver.settlesSessionEnds()).toBe(true);
+            expect(ending("eidnara", liveDaemon([], []), []).driver.settlesSessionEnds()).toBe(
+                false,
+            );
+            const sessionless = new HostDriver(o);
+            await sessionless.resume(null);
+            await expect(sessionless.event(end)).rejects.toThrow("names no project");
+            await sessionless.stop();
+            stuck = false;
+            calls.length = 0;
+            await resumed.resume(ev("session_start", { session: "s-0003" }));
+            expect(hosts.at(-1)?.opened).toEqual([`s-0003@${resumed.workspace("p")}`]);
+            expect(await resumed.event(end)).toEqual({});
+            expect(calls).toEqual(["settle", "live", "settle", "live"]);
+            expect(waits(armDir).map((w) => [w.at, w.outcome, w.resumed ?? false])).toEqual([
+                ["before_close", "jobs_unsettled", false],
+                ["before_close", "settled", true],
+                ["after_close", "settled", true],
+            ]);
+            expect(waits(armDir)[0]?.error).toContain("kept the quiet window open");
+        } finally {
+            await resumed.stop().catch(() => undefined);
+            await driver.stop().catch(() => undefined);
+        }
     });
 
     test("the reviewer arm settles jobs, then drains the reviewer at each session end", async () => {

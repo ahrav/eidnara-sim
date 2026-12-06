@@ -120,6 +120,17 @@ export interface DriverOptions extends Omit<HostContext, "root" | "model" | "arm
     /** How long a settle step waits for its review drain; `REVIEW_DRAIN_MS` when absent. */
     reviewDrainMs?: number;
     /**
+     * Whether the arm's daemon variant runs the block-order judging on the bound build
+     * (`DaemonCapabilities.block_order_judging`). Every `session_end` of such an arm owes the
+     * background wait, so a resume reopens the session and delivers the event again
+     * (`settlesSessionEnds`).
+     */
+    waitsOnBackground?: boolean;
+    /** The budget of one background wait; `BACKGROUND_SETTLE_MS` when absent. */
+    backgroundSettleMs?: number;
+    /** The pause between two readings of a background wait; `BACKGROUND_POLL_MS` when absent. */
+    backgroundPollMs?: number;
+    /**
      * Sessions whose every user turn the driver snapshots before the prompt, so `lastTurnWork`
      * can give the user-sim the work of the turn before the one it is about to send.
      */
@@ -257,6 +268,60 @@ export interface ReviewDrainRecord {
     late?: true;
 }
 
+/**
+ * Where a background wait runs: at a session end before the host session closes and after it
+ * closed, and at the finish before the final store is read.
+ */
+type BackgroundWaitAt = "before_close" | "after_close" | "finish";
+
+/**
+ * One line of `<arm>/background-wait.jsonl`: one wait for the daemon's history summarizer and
+ * block-order judging on a build whose fixture reports their liveness.
+ */
+export interface BackgroundWaitRecord {
+    /** The session that ended, or the session open at the finish; null at a finish between sessions. */
+    session: string | null;
+    at: BackgroundWaitAt;
+    /** Wall time at which the wait began, before its first open-jobs wait. */
+    started_wall_ms: number;
+    /** Wall time at which the wait ended. */
+    wall_ms: number;
+    /** The readings of the two liveness controls the wait took. */
+    passes: number;
+    /** The readings that found a history summarizer firing live. */
+    summarizer_live: number;
+    /**
+     * The readings that found a judging run live. A `before_close` wait with 0 observed no
+     * judging run after the session's capture: the drained queue held no row to judge, the run
+     * ended before the first reading, or the plugin's last `memory.capture.next` reached the
+     * daemon after the wait.
+     */
+    judging_live: number;
+    /**
+     * `settled`: a reading found both idle. `deadline`: the wait's budget ended while the last
+     * reading, if any, found one live. `jobs_unsettled`: the open jobs did not settle, which
+     * stops the run. `drain_unanswered`: a review drain held the fixture control, so the wait
+     * took no further reading. `daemon_gone`: the daemon process had exited. `read_failed`: a
+     * reading failed on a running daemon.
+     */
+    outcome:
+        | "settled"
+        | "deadline"
+        | "jobs_unsettled"
+        | "drain_unanswered"
+        | "daemon_gone"
+        | "read_failed";
+    /** Why the jobs did not settle or the reading failed, or null. */
+    error: string | null;
+    /** The daemon process the readings came from. */
+    daemon: { pid: number; start: string | null } | null;
+    /**
+     * Set when a resume reopened the session: the readings come from the daemon the resume
+     * started, and the judging of the daemon that served the session before the stop is unobserved.
+     */
+    resumed?: true;
+}
+
 /** The longest a daemon fault waits for the dying generation's counters before its kill. */
 const FAULT_READ_MS = 250;
 
@@ -264,8 +329,8 @@ const FAULT_READ_MS = 250;
 const STOP_READ_MS = 35_000;
 
 /**
- * How long a session end waits for the daemon's history summarizer and block-order judging to
- * end: the job deadline of tiers S and M, which bounds each of their model calls.
+ * The budget of one wait for the daemon's history summarizer and block-order judging at a
+ * session end: the job deadline of tiers S and M, which bounds each of their model calls.
  */
 const BACKGROUND_SETTLE_MS = 1_200_000;
 /** The pause between two readings of the daemon's liveness controls. */
@@ -472,6 +537,10 @@ export class HostDriver implements ArmDriver {
     /** True once this process has reset or resumed the arm, so its in-memory state is the arm's. */
     private live = false;
     private sessionProject: string | null = null;
+    /** The id of the session `openSession` opened; `stop` writes it into the `BackgroundWaitRecord` of a finish inside a session. */
+    private sessionId: string | null = null;
+    /** The session `resume` reopened; `settleBackground` marks that session's records `resumed`. */
+    private resumedSession: string | null = null;
     /** Host-reported tool runs carry the active user turn id, or null between turns and for runs recovered from an earlier turn. */
     private turn: string | null = null;
     /** Each watched session's last turn this process ran: its workspace, start tree, and tool runs. */
@@ -1118,6 +1187,7 @@ export class HostDriver implements ArmDriver {
             "transcripts.json",
             "source-capture.json",
             "review-drain.jsonl",
+            "background-wait.jsonl",
         ]) {
             rmSync(join(this.armDir, stale), { force: true });
         }
@@ -1190,6 +1260,7 @@ export class HostDriver implements ArmDriver {
         const lost =
             state.ballast?.fault !== undefined && interrupted.includes(state.ballast.fault);
         await this.startArm(false, lost ? { ...state, ballast: null, refilling: false } : state);
+        this.resumedSession = open ? String(open.session) : null;
         if (open && !this.stopping) await this.event(open);
     }
 
@@ -1310,6 +1381,7 @@ export class HostDriver implements ArmDriver {
             await this.attachSecond(e);
         this.secondOwed = null;
         this.sessionProject = this.project(e);
+        this.sessionId = String(e.session);
         const connection = this.daemon?.connectionFile ?? null;
         const dir = this.workspaceDir(this.sessionProject);
         // The mark from a session a stop interrupted stays, so the reopened session's check
@@ -1344,14 +1416,21 @@ export class HostDriver implements ArmDriver {
             const project = this.project(e);
             host.drainTools();
             this.snapshots.sessionEnd(e.session, project, this.workspace(project));
+            const session = String(e.session);
+            // The plugin's capture drain runs in the open host session, and its last
+            // `memory.capture.next` starts the judging, so the first wait ends before the close.
+            await this.settleBackground("before_close", session, this.o.settle);
             await host.closeSession();
             await this.closeSecond();
             this.clearStoreFill();
             this.sessionProject = null;
+            this.sessionId = null;
             this.recordState();
             const gone = this.checkDaemon(e);
-            if (!gone) await this.settleBackground(this.o.settle);
-            await this.settleReviews({ session: String(e.session), before: "session_end" }, gone);
+            // The second wait covers the daemon work that the host's close starts.
+            if (!gone) await this.settleBackground("after_close", session, this.o.settle);
+            this.resumedSession = null;
+            await this.settleReviews({ session, before: "session_end" }, gone);
             // A daemon that ended during the drain is reported at this session end too.
             if (!gone) this.checkDaemon(e);
             if (!this.transcriptsChecked) this.checkTranscripts(host);
@@ -1471,38 +1550,82 @@ export class HostDriver implements ArmDriver {
 
     /**
      * Waits, on a build whose fixture reports liveness (`DaemonStack.reportsLiveness`), until the
-     * daemon runs no history summarizer firing and no block-order judging run: at a session's
-     * end, before the store checks and the next session, and before the stop that reads the
-     * final store. Each pass awaits `settle` first, so an open capture call ends and the judging
-     * run its drained queue starts is live when the controls are read; the wait ends at the
-     * first pass that reads neither live. A `settle` that rejects (the scheduler's job deadline)
-     * stops the run. The fixture control takes one request at a time, so the wait ends where a
-     * review drain is unanswered. It also ends after `BACKGROUND_SETTLE_MS`, with a line on
-     * stderr, and where the daemon exited, which the caller reports.
+     * daemon runs no history summarizer firing and no block-order judging run, and appends one
+     * `BackgroundWaitRecord` to `background-wait.jsonl`. A session end runs the wait twice: with
+     * the host session open (`before_close`), while the plugin's capture drain can still send the
+     * `memory.capture.next` that starts the judging, and after the close (`after_close`), before
+     * the store checks and the next session. The finish runs it before the final store is read.
+     *
+     * Each pass awaits `settle`, whose quiet window lets the drain's submit and next follow the
+     * capture call that ended, and then reads both controls; the wait ends `settled` at the first
+     * pass that reads neither live. The budget `budgetMs` starts with the wait: a pass that begins
+     * past it takes no reading and ends the wait as `deadline`. A fault's daemon restart in
+     * flight ends before the first pass. A `settle` that rejects (the scheduler's job deadline)
+     * is recorded and rethrown, which stops the run; the resume reopens the session and delivers
+     * the `session_end` again (`settlesSessionEnds`). The fixture control takes one request at a
+     * time, so the wait ends where a review drain is unanswered. A reading that fails ends the
+     * wait: as `daemon_gone` where the process exited, which the caller reports, and as
+     * `read_failed` on a running daemon, whose event goes on.
      */
-    private async settleBackground(settle: (() => Promise<void>) | undefined): Promise<void> {
+    private async settleBackground(
+        at: BackgroundWaitAt,
+        session: string | null,
+        settle: (() => Promise<void>) | undefined,
+        budgetMs = this.o.backgroundSettleMs ?? BACKGROUND_SETTLE_MS,
+    ): Promise<void> {
         const daemon = this.daemon;
         if (!daemon?.reportsLiveness) return;
-        const until = Date.now() + BACKGROUND_SETTLE_MS;
+        const started_wall_ms = Date.now();
+        const until = started_wall_ms + budgetMs;
+        let passes = 0;
+        let summarizer_live = 0;
+        let judging_live = 0;
+        const end = (outcome: BackgroundWaitRecord["outcome"], error: string | null = null) => {
+            const pid = this.daemonPid();
+            this.appendBackground({
+                session,
+                at,
+                started_wall_ms,
+                wall_ms: Date.now(),
+                passes,
+                summarizer_live,
+                judging_live,
+                outcome,
+                error,
+                daemon: pid === null ? null : { pid, start: this.procStart(pid) },
+                ...(session !== null && session === this.resumedSession ? { resumed: true } : {}),
+            });
+        };
+        await this.restarting.catch(() => undefined);
         for (;;) {
-            await settle?.();
-            if (this.unanswered !== null) return;
-            let live: boolean;
+            if (!this.daemonAlive()) return end("daemon_gone");
+            try {
+                await settle?.();
+            } catch (caught) {
+                end("jobs_unsettled", String(caught).slice(0, 500));
+                throw caught;
+            }
+            if (this.unanswered !== null) return end("drain_unanswered");
+            if (Date.now() >= until) return end("deadline");
+            let live: { summarizer: boolean; judging: boolean };
             try {
                 live = await daemon.backgroundLive();
             } catch (caught) {
-                if (!this.daemonAlive()) return;
-                throw caught;
+                // A restart that began during the reading decides which daemon the failure belongs to.
+                await this.restarting.catch(() => undefined);
+                if (!this.daemonAlive()) return end("daemon_gone");
+                return end("read_failed", String(caught).slice(0, 500));
             }
-            if (!live) return;
-            if (Date.now() > until) {
-                console.error(
-                    `arm ${this.o.arm}: the daemon's summarizer or judging is live after ${BACKGROUND_SETTLE_MS} ms`,
-                );
-                return;
-            }
-            await Bun.sleep(BACKGROUND_POLL_MS);
+            passes++;
+            if (live.summarizer) summarizer_live++;
+            if (live.judging) judging_live++;
+            if (!live.summarizer && !live.judging) return end("settled");
+            await Bun.sleep(this.o.backgroundPollMs ?? BACKGROUND_POLL_MS);
         }
+    }
+
+    private appendBackground(record: BackgroundWaitRecord): void {
+        appendFileSync(join(this.armDir, "background-wait.jsonl"), `${JSON.stringify(record)}\n`);
     }
 
     /**
@@ -1577,9 +1700,12 @@ export class HostDriver implements ArmDriver {
         });
     }
 
-    /** Every `session_end` of an arm that runs the memory reviewer owes the settle step. */
+    /**
+     * Every `session_end` of an arm that runs the memory reviewer owes the settle step, and every
+     * `session_end` of an arm whose build runs the judging owes the background wait.
+     */
     settlesSessionEnds(): boolean {
-        return reviewsMemory(armProfile(this.o.arm));
+        return reviewsMemory(armProfile(this.o.arm)) || this.o.waitsOnBackground === true;
     }
 
     /**
@@ -2248,12 +2374,31 @@ export class HostDriver implements ArmDriver {
             await deleting.exited;
         }
         let failure: unknown = null;
+        const finishMs = Math.min(
+            STOP_DRAIN_WAIT_MS,
+            this.o.backgroundSettleMs ?? STOP_DRAIN_WAIT_MS,
+        );
+        if (checkFinalStore && this.host && this.sessionProject !== null) {
+            // A finish inside a session gives the plugin's capture drain the same wait as a
+            // session end, while the host can still send the `memory.capture.next` that starts
+            // the judging.
+            try {
+                await this.settleBackground(
+                    "before_close",
+                    this.sessionId,
+                    this.o.settle,
+                    finishMs,
+                );
+            } catch (caught) {
+                failure = caught;
+            }
+        }
         try {
             await this.host?.closeSession();
             this.host = null;
             this.sessionProject = null;
         } catch (caught) {
-            failure = caught;
+            failure ??= caught;
         }
         try {
             await this.closeSecond(false);
@@ -2264,6 +2409,15 @@ export class HostDriver implements ArmDriver {
             const daemon = this.daemon;
             if (daemon) {
                 let generation: CaptureGeneration | null = null;
+                if (checkFinalStore) {
+                    // The final store holds the marks of a judging run only once the run ended.
+                    // The wait's failure is kept apart from the counter read below.
+                    try {
+                        await this.settleBackground("finish", this.sessionId, undefined, finishMs);
+                    } catch (caught) {
+                        failure ??= caught;
+                    }
+                }
                 try {
                     // An unread finish fails the arm for good, so the finish waits for an
                     // unanswered review drain as long as its control request can stay open; a
@@ -2271,10 +2425,6 @@ export class HostDriver implements ArmDriver {
                     const [ended, drainWaitMs] = checkFinalStore
                         ? ["finish", REVIEW_DRAIN_REQUEST_MS]
                         : ["stop", STOP_DRAIN_WAIT_MS];
-                    // The final store holds the marks of a judging run only once the run ended.
-                    if (checkFinalStore) {
-                        await withDeadline(this.settleBackground(undefined), STOP_DRAIN_WAIT_MS);
-                    }
                     generation = await this.recordGeneration(
                         daemon,
                         ended,

@@ -340,6 +340,7 @@ export function requirePlainArtifacts(out: string, arms: readonly string[]): voi
         join(arm, "resources.jsonl"),
         join(arm, "daemon.log"),
         join(arm, "review-drain.jsonl"),
+        join(arm, "background-wait.jsonl"),
         join(arm, "store.img"),
         join(arm, "transcripts.json"),
         join(arm, "clock", "offset"),
@@ -609,6 +610,7 @@ export function requireFreshArmRoots(out: string, arms: readonly string[]): void
         "store.img",
         "daemon.log",
         "review-drain.jsonl",
+        "background-wait.jsonl",
         "transcripts.json",
         "resources.jsonl",
         "state.json",
@@ -1505,6 +1507,16 @@ export function bindEidnaraBuild(
         capabilities[variant] = capabilitiesOf(record);
     }
     return { commit: build.commit, label: build.label, capabilities };
+}
+
+/**
+ * Whether every `session_end` of `arm` owes the driver's background wait: the bound build runs
+ * the block-order judging on the arm's daemon variant. The manifest records the capability, so
+ * the scheduler reads the answer before a resume starts the daemon.
+ */
+export function waitsOnBackground(arm: string, build: EidnaraBuild | null): boolean {
+    const variant = armProfile(arm).daemon;
+    return variant !== null && build?.capabilities[variant]?.block_order_judging === true;
 }
 
 export interface ArmConfig {
@@ -2759,6 +2771,7 @@ async function runArms(
                 return withUserTurns(calls, turns, arm, session);
             },
             settle: () => scheduler.quiesceJobs(),
+            waitsOnBackground: waitsOnBackground(arm, manifest.eidnara_build),
             watchTurns: (session) => windowed.has(session),
             now,
         });

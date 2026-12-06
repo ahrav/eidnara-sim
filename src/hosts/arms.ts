@@ -497,14 +497,15 @@ export class DaemonStack {
     }
 
     /**
-     * Whether a history summarizer firing or a block-order judging run is in progress in the
-     * running daemon generation. A judging run asks its batches one after another, so between
-     * two of its calls the proxy holds no open call of the daemon while the run is live.
+     * Whether a history summarizer firing and whether a block-order judging run is in progress
+     * in the running daemon generation, one control request each. A judging run asks its batches
+     * one after another, so between two of its calls the proxy holds no open call of the daemon
+     * while the run is live.
      */
-    async backgroundLive(): Promise<boolean> {
-        return (
-            (await this.stack.historySummarizerLive()) || (await this.stack.blockOrderJudgingLive())
-        );
+    async backgroundLive(): Promise<{ summarizer: boolean; judging: boolean }> {
+        const summarizer: boolean = await this.stack.historySummarizerLive();
+        const judging: boolean = await this.stack.blockOrderJudgingLive();
+        return { summarizer, judging };
     }
 
     /** The session the status route binds; the daemon excludes a `cli` binding from every background view. */

@@ -177,19 +177,49 @@ session's last messages would run inside it, after its block was composed.
 
 On a build with `block_order_judging` a drained capture queue starts a
 judging run, which asks its batches one after another: between two of its
-calls the busy set holds no job while the run is live. The driver's
-`session_end` handling therefore waits, after the host session closed and
-before the store checks, until the fixture's `history-summarizer-live` and
-`block-order-judging-live` controls both answer false (`settleBackground`
-in `src/hosts/driver.ts`). Each pass first waits for the open background
-jobs (`settle`, below), so a capture call in flight ends and the judging
-its drained queue starts is live when the controls are read; a live
-reading is followed by the next pass after 250 ms. The wait ends at the
-first pass that reads neither live, at an unanswered review drain (the
-control takes one request at a time), or after 1,200,000 ms with a line on
-stderr. The stop that reads the final store reads the two controls the
-same way for up to 30 s. A build whose hermetic host stack exposes no
-`blockOrderJudgingLive` gets no wait and no control request.
+calls the busy set holds no job while the run is live. The daemon starts
+the run in its answer to the `memory.capture.next` that the plugin's
+capture drain sends once its last capture is submitted, and Pi's shutdown
+hook aborts the drain. The driver's `session_end` handling therefore waits
+twice (`settleBackground` in `src/hosts/driver.ts`): with the host session
+open (`before_close`), so the drain can send that request, and after the
+close and before the store checks (`after_close`). Each pass first waits
+for the open background jobs (`settle`, below), whose 1,000 ms quiet window
+lets the drain's submit and next request follow the capture call that
+ended, and then reads the fixture's `history-summarizer-live` and
+`block-order-judging-live` controls; a live reading is followed by the next
+pass after 250 ms. A wait ends:
+
+- `settled`, at the first pass that reads neither live;
+- `deadline`, at a pass that begins 1,200,000 ms or more after the wait
+  started; that pass takes no reading;
+- `drain_unanswered`, at an unanswered review drain, since the control
+  takes one request at a time;
+- `read_failed`, at a reading that fails on a running daemon; the record
+  holds the error and the event goes on;
+- `daemon_gone`, at a daemon that exited, which the session end then
+  reports as an unexpected exit;
+- `jobs_unsettled`, at a `settle` that passes the scheduler's job deadline,
+  which stops the run as on a probe turn; a resume delivers the
+  `session_end` again (below).
+
+A daemon restart in flight ends before a wait's first pass. The stop that
+reads the final store waits the same way for up to 30 s (`finish`), after
+a `before_close` wait when a session is open, and reads the capture
+counters whatever the wait's outcome.
+
+Each wait appends one line to `<arm>/background-wait.jsonl`: `session`,
+`at`, `started_wall_ms`, `wall_ms`, `passes` (the readings taken),
+`summarizer_live` and `judging_live` (the readings that found each worker
+live), `outcome`, `error`, `daemon` (the pid and start time of the daemon
+read), and `resumed: true` on a wait of a `session_end` that a resume
+delivered to a reopened session. `outcome` tells a wait that settled from
+one cut off at its limit. The harness reads the daemon's two controls and
+no state of the plugin's drain: `judging_live` above 0 records a judging
+run that a reading found, and `judging_live` 0 on a settled wait records
+that every reading found the judging idle. A build whose hermetic host
+stack exposes no `blockOrderJudgingLive` gets no wait, no control request,
+and no file.
 
 On an arm whose profile sets `memory_reviewer`, the driver's `session_end`
 handling then runs a settle step
@@ -276,7 +306,11 @@ bound projects, so the step's drain runs the project's reviews. This holds
 for a `session_end` its last turn's stop stranded, one a recoverable stop
 cut (the job deadline above, a host teardown, a daemon exit found at the
 session end), and one a kill left undelivered. Every other arm runs no
-step and writes no file. A
+step and writes no file. An arm whose daemon variant has
+`block_order_judging` on the bound build (`waitsOnBackground` in
+`src/run/run.ts`) owes the background wait at every `session_end`, so a
+resume delivers its pending `session_end` the same way; the waits of the
+delivered event carry `resumed: true` and the replacement daemon's pid. A
 pass settles nothing while a project's reviews wait out the 60 s after a
 failed stage-1 request or its review holds are at their bound, so a drain
 that meets either returns with reviews still queued, which the worker runs
@@ -839,8 +873,11 @@ grammar retires as the keyed ones do), `lib.rs`, `m0_compose.rs` and
 `memory_capture/native.rs`, `memory_reviewer/review_cycle.rs`,
 `named_files.rs`, `transform.rs`, `hermetic-host.ts` (the two liveness
 calls), the kernel client's `state.ts`, and `eidnara-search/execute.ts`.
-The w15 table adds `block_order.rs` and `block_order/judging.rs` to its
-audited sources. `statementText` (`src/evidence/stages.ts`) keeps the
+The w15 table adds `block_order.rs`, `block_order/judging.rs` and the
+plugin's capture drain (`packages/opencode-plugin/src/shared/memory-capture.ts`)
+to its audited sources: the daemon starts a judging run in its answer to the
+drain's `memory.capture.next` on a drained queue, so a change to the drain's
+loop asks for a reading of the judging's start. `statementText` (`src/evidence/stages.ts`) keeps the
 `<ALSO_IN_MEMORY>` element's lines, which hold no value a literal reader
 takes for a statement's.
 
