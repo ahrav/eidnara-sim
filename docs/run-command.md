@@ -410,7 +410,15 @@ together: `host`, which binds no build, `eidnara` on `eval/w15`, and
 `eidnara` on the candidate; each `eidnara` run binds its build through
 the run's own `config` (Campaign supervisor, below), the run's manifest
 records it, and a run whose build clone holds any third audited build is
-refused. RMS runs the fresh
+refused. The `host` run takes the `config` of the `eval/w15` runs, so
+its manifest records the `eval/w15` checkout and binaries. Each run holds
+one arm, so `grade-run` skips its P7 items (`docs/grading.md`), and
+`scripts/p7-pair.ts`, which requires the execution identities of its two
+runs to match, can pair the `host` run with the `eidnara` run on
+`eval/w15` alone. Every `eidnara` run on the candidate, the RMM
+replicates and the pilots' runs among them, leaves P7 ungraded, and a
+report leaves its P7 coverage open. The registrations' contrasts and harm
+probes read no P7. RMS runs the fresh
 diagnosed seeds 110, 111, and 112; RMSH runs the held-out seeds 618 and
 620 and reports apart from RMS. `--qualification RMM`
 (`prereg/RMM.json`) and `--qualification RMMH`
@@ -420,7 +428,9 @@ runs the fresh diagnosed seeds 218, 220, 221, and 222 and registers
 build for each of those seeds, in its own run directory, launched with
 the seed's other runs. RMMH runs the held-out seeds 619 and 621. No
 campaign ran any of the eleven seeds before (`docs/scenario.md`). Every
-run's finalize steps end with `grade-reviewer`. The budget is $900 to
+run's finalize steps end with `grade-reviewer`; `scripts/p7-pair.ts`
+runs by hand on two finished runs. The run counts and budgets hold one
+`host` run per seed. The budget is $900 to
 $2,600 for RMS's nine runs, $500 to $1,600 for RMSH's six, $11k to $32k
 for RMM's sixteen, and $1.5k to $6k for RMMH's six, at the `v2` table.
 
