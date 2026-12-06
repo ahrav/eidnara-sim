@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewerBlock } from "../hosts/arms";
+import { auditEidnara } from "../hosts/audit";
 import {
     AUDITED_BUILDS,
     type AuditedBuild,
@@ -814,6 +815,24 @@ describe("audited daemon capabilities", () => {
         commit(repo, "crates/daemon/examples/direct_host_fixture.rs", "b\n");
         expect(() => requireAuditedVariants(repo, ["eidnara-kl"], audited)).toThrow(
             /direct-host-fixture capabilities were read at .*crates\/daemon\/examples\/direct_host_fixture.rs changed since/,
+        );
+    });
+
+    test("a change to the plugin's capture drain alone asks for a reading of that file and refuses the run", () => {
+        const repo = tmp();
+        git(repo, "init", "-q");
+        const drain = "packages/opencode-plugin/src/shared/memory-capture.ts";
+        const head = commit(repo, drain, "a\n");
+        const record = { ...DAEMON_VARIANTS["direct-host-fixture"], probes: [] };
+        const variants = { "direct-host-fixture": record };
+        const audited = [{ commit: head, label: "test", variants }];
+        expect(requireAuditedVariants(repo, ["eidnara"], audited)?.label).toBe("test");
+        const edited = commit(repo, drain, "b\n");
+        const report = auditEidnara(repo, edited, head, variants);
+        expect(report.verdict).toBe("reread");
+        expect(report.variants[0]?.changed).toEqual([drain]);
+        expect(() => requireAuditedVariants(repo, ["eidnara"], audited)).toThrow(
+            /direct-host-fixture capabilities were read at .*shared\/memory-capture.ts changed since/,
         );
     });
 
@@ -2337,6 +2356,51 @@ test("on a build whose hook keeps a background call's cache writes to the system
     for (const odd of [undefined, 7, { capabilities: null }, { capabilities: { v: null } }]) {
         expect(backgroundCachePointsOf(odd)).toBe("system-and-message");
     }
+});
+
+test("a judging call gets the system prompt's cache point alone and is held to the caching condition, to a plugin arm, and to a build that declares the judging", () => {
+    const sent = (): ConverseBody => ({
+        system: [{ text: "You sort statements that a user made to a coding agent." }],
+        messages: [{ role: "user", content: [{ text: "1. Deploy from the release branch." }] }],
+    });
+    const body = sent();
+    expect(placeFor("system")(body, "block_order_judging")).toBe(1);
+    expect(body.system).toEqual([...(sent().system ?? []), POINT]);
+    expect(body.messages).toEqual(sent().messages);
+    expect(placeFor("system")(body, "block_order_judging")).toBe(0);
+
+    const live: Record<string, CachingCount> = {};
+    noteRequest(live, "block_order_judging", 1, 1);
+    noteRequest(live, "block_order_judging", 0);
+    expect(cachingMismatches("on", { components: live })).toEqual([
+        "1 of 2 block_order_judging requests carry no cache point, but the run registers prompt caching on",
+    ]);
+
+    const empty = join(tmp(), "r");
+    mkdirSync(empty);
+    const host = observeArm("host", "pi", empty, { agent: 4, block_order_judging: 2 });
+    expect(armMismatches(host)).toEqual(["2 block_order_judging calls on a host-only arm"]);
+
+    const current = AUDITED_BUILDS[0];
+    const w2b = auditedBuild("eval/w2b") as AuditedBuild;
+    expect(current.variants["direct-host-fixture"]?.block_order_judging).toBe(true);
+    expect(w2b.variants["direct-host-fixture"]?.block_order_judging).toBe(false);
+    const root = captured(armRoot([PI_ON, PASS]));
+    daemonLog(root, []);
+    const calls = (judging: number) =>
+        observeArm("eidnara", "pi", root, {
+            agent: 2,
+            memory_capture: 1,
+            block_order_judging: judging,
+        });
+    // The judging starts when a capture queue drains, so both counts fit a build that declares it.
+    expect(armMismatches(calls(3), current)).toEqual([]);
+    expect(armMismatches(calls(0), current)).toEqual([]);
+    const earlier = armMismatches(calls(0), w2b);
+    expect(armMismatches(calls(3), w2b)).toEqual([
+        ...earlier,
+        "3 block_order_judging calls, which eval/w2b does not declare",
+    ]);
 });
 
 test("a reviewer request gets the system prompt's cache point by the build's layout, and each stage is held to carry one", () => {

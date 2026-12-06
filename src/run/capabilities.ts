@@ -44,6 +44,7 @@ export const EIDNARA_COMPONENTS = [
     "memory_classifier",
     "context_researcher",
     ...REVIEWER_COMPONENTS,
+    "block_order_judging",
 ] as const;
 
 /** What an arm's run evidence shows it ran. */
@@ -2343,8 +2344,10 @@ export function fusedAnswerShare(search: ArmObservation["search"], unranked = 0)
  * failed-command records in the final store,
  * contested statements in the block and in search results, the consumer-behind note of a search
  * result, waiting lines outside a history
- * block's newest summarized segment, the `process_memory` block in the daemon's status, and the
- * lifecycle progress block on the fused route.
+ * block's newest summarized segment, the `process_memory` block in the daemon's status, the
+ * lifecycle progress block on the fused route, and the judging's model calls. A build with
+ * `block_order_judging` starts a judging run when a capture queue drains, so an arm with no
+ * drained queue makes no judging call and stands as recorded.
  */
 function buildMismatches(
     profile: ArmProfile,
@@ -2489,6 +2492,10 @@ function buildMismatches(
         out.push(
             `all ${status.read_errors} daemon status reads failed, so the status ${label} declares is unverified`,
         );
+    }
+    const judging = o.components.block_order_judging ?? 0;
+    if (!caps.block_order_judging && judging > 0) {
+        out.push(`${judging} block_order_judging calls, which ${label} does not declare`);
     }
     return out;
 }

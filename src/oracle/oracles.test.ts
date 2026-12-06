@@ -252,8 +252,12 @@ describe("oracle edge cases", () => {
         expect(oracle(persisted, "F4")).toEqual([]);
     });
 
-    test("F4 counts a same-turn call of either reviewer stage as follow-up activity", () => {
-        for (const component of ["memory_reviewer_stage1", "memory_reviewer_stage2"] as const) {
+    test("F4 counts a same-turn call of either reviewer stage or of the judging as follow-up activity", () => {
+        for (const component of [
+            "memory_reviewer_stage1",
+            "memory_reviewer_stage2",
+            "block_order_judging",
+        ] as const) {
             const reviewed = runWith(
                 armOf("eidnara", {
                     calls: [
