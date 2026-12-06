@@ -15,6 +15,7 @@ import {
     writeFileSync,
     writeSync,
 } from "node:fs";
+import { createConnection } from "node:net";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import type { SimConfig } from "../config/config";
 import { withDeadline } from "../run/deadline";
@@ -330,6 +331,55 @@ export const fixtureDaemonConfig = (
  */
 export const REVIEW_DRAIN_REQUEST_MS = 3_600_000;
 
+/** How long one liveness request waits for the fixture's answer: the stack's own control timeout. */
+export const LIVENESS_REQUEST_MS = 5_000;
+
+/**
+ * The fixture's answer to one liveness command, over a connection to its control socket `path`
+ * that the call opens and closes. The fixture serves each control connection on its own task
+ * (Eidnara `direct_host_fixture.rs`, `run_control_server`), and its client ends on the reply to
+ * a request it stopped waiting for, so a request that passes `timeoutMs` closes this connection
+ * alone and the fixture's late reply reaches no reader.
+ */
+function fixtureLive(
+    path: string,
+    command: "history-summarizer-live" | "block-order-judging-live",
+    timeoutMs: number,
+): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+        const socket = createConnection({ path });
+        let incoming = "";
+        const fail = (why: string) => {
+            clearTimeout(timer);
+            socket.destroy();
+            reject(new Error(`fixture control ${command} ${why}`));
+        };
+        const timer = setTimeout(() => fail(`timed out after ${timeoutMs} ms`), timeoutMs);
+        socket.once("connect", () => {
+            socket.write(`${JSON.stringify({ id: 1, command: { name: command } })}\n`);
+        });
+        socket.on("error", (caught) => fail(`failed: ${caught.message}`));
+        socket.on("close", () => fail("connection closed before an answer"));
+        socket.on("data", (chunk) => {
+            incoming += chunk.toString();
+            const newline = incoming.indexOf("\n");
+            if (newline < 0) return;
+            const line = incoming.slice(0, newline);
+            let live: unknown;
+            try {
+                const reply = JSON.parse(line);
+                if (reply?.id === 1 && reply.ok === true) live = reply.result?.live;
+            } catch {
+                live = undefined;
+            }
+            if (typeof live !== "boolean") return fail(`answered ${line.slice(0, 200)}`);
+            clearTimeout(timer);
+            socket.destroy();
+            resolve(live);
+        });
+    });
+}
+
 export interface DaemonContext {
     config: SimConfig;
     root: string;
@@ -487,12 +537,14 @@ export class DaemonStack {
     /**
      * Whether the build's fixture control answers `history-summarizer-live` and
      * `block-order-judging-live`, which the hermetic host stack of a build with the block-order
-     * judging exposes as `historySummarizerLive` and `blockOrderJudgingLive`.
+     * judging exposes as `historySummarizerLive` and `blockOrderJudgingLive`, at the control
+     * socket the stack names as `controlPath`.
      */
     get reportsLiveness(): boolean {
         return (
             typeof this.stack?.historySummarizerLive === "function" &&
-            typeof this.stack?.blockOrderJudgingLive === "function"
+            typeof this.stack?.blockOrderJudgingLive === "function" &&
+            typeof this.stack?.controlPath === "string"
         );
     }
 
@@ -502,13 +554,20 @@ export class DaemonStack {
      * one after another, so between two of its calls the proxy holds no open call of the daemon
      * while the run is live. The second request starts only before the wall time `until`: a first
      * answer at or past `until` returns null.
+     *
+     * Each request travels on a connection of its own to the fixture's control socket
+     * (`fixtureLive`), which a request that passes `requestMs` closes. The stack's own control
+     * connection, which carries the capture counters and the review drains, takes no liveness
+     * request, so a liveness reply that arrives after its timeout reaches a closed socket.
      */
     async backgroundLive(
         until = Number.POSITIVE_INFINITY,
+        requestMs = LIVENESS_REQUEST_MS,
     ): Promise<{ summarizer: boolean; judging: boolean } | null> {
-        const summarizer: boolean = await this.stack.historySummarizerLive();
+        const path: string = this.stack.controlPath;
+        const summarizer = await fixtureLive(path, "history-summarizer-live", requestMs);
         if (Date.now() >= until) return null;
-        const judging: boolean = await this.stack.blockOrderJudgingLive();
+        const judging = await fixtureLive(path, "block-order-judging-live", requestMs);
         return { summarizer, judging };
     }
 

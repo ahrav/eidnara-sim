@@ -216,9 +216,14 @@ The limit bounds the `settle` of a pass, the start of each control request
 and the pause between passes. A pass that begins at or past the limit, a
 `settle` still pending at the limit, and a first control answered at or
 past the limit end the wait as `deadline` with no further request. A
-control request that is open at the limit is awaited to its answer, so the
-fixture control holds no request of the wait when the wait returns, and a
-reading that finds both idle counts whenever it returns.
+liveness request that is open at the limit is awaited to its answer or to
+its own timeout of 5,000 ms, and a reading that finds both idle counts
+whenever it returns. Each liveness request travels on a connection of its
+own to the fixture's control socket (`fixtureLive` in `src/hosts/arms.ts`),
+which a timeout closes. The stack's control connection, which carries the
+capture counters and the review drains, takes no liveness request, so a
+liveness reply that arrives after its timeout reaches a closed socket and
+the counter read that follows a `read_failed` wait has its connection.
 
 A daemon restart in flight ends before each pass reads the daemon, so a
 pass reads the replacement. The stop that reads the final store waits the

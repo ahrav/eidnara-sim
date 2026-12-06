@@ -19,6 +19,7 @@ import {
     writeFileSync,
     writeSync,
 } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { SEGMENTS_DDL } from "../../tests/segments";
@@ -56,7 +57,9 @@ import { SnapshotRecorder } from "./snapshot";
 import type { StoreCheck } from "./storecheck";
 
 const dirs: string[] = [];
+const servers: Server[] = [];
 afterEach(() => {
+    for (const server of servers.splice(0)) server.close();
     for (const d of dirs.splice(0)) {
         const mounted = spawnSync("findmnt", ["-l", "-n", "-o", "TARGET", "-R", d], {
             encoding: "utf8",
@@ -1030,12 +1033,33 @@ touch ${escaped}
 
     /**
      * The stack of a build with the judging. Each reading logs its control and takes the next
-     * value of its list; an empty list reads idle.
+     * value of its list; an empty list reads idle. A server at `controlPath` answers each
+     * liveness command, in the fixture control's line format, with the value of
+     * `historySummarizerLive` or `blockOrderJudgingLive`, and with a rejection where that throws.
      */
     const liveStack = (calls: string[], summarizer: boolean[], judging: boolean[]) => {
         const stack = new DaemonStack({ arm: "eidnara" } as DaemonContext);
+        const controlPath = join(tmp(), "c");
+        const server = createServer((socket) => {
+            socket.on("error", () => undefined);
+            socket.on("data", async (chunk) => {
+                const { id, command } = JSON.parse(chunk.toString());
+                const read =
+                    command.name === "history-summarizer-live"
+                        ? inner.historySummarizerLive
+                        : inner.blockOrderJudgingLive;
+                const reply = await read().then(
+                    (live) => ({ id, ok: true, result: { live } }),
+                    (caught) => ({ id, ok: false, error: { code: String(caught), message: "" } }),
+                );
+                socket.write(`${JSON.stringify(reply)}\n`);
+            });
+        });
+        server.listen(controlPath);
+        servers.push(server);
         const inner = {
             child: { pid: PID + 10 } as { pid: number } | null,
+            controlPath,
             historySummarizerLive: async (): Promise<boolean> => {
                 calls.push("summarizer");
                 return summarizer.shift() ?? false;
@@ -1190,27 +1214,82 @@ touch ${escaped}
         const { stack, inner } = liveStack(calls, [], []);
         inner.historySummarizerLive = async () => {
             calls.push("summarizer");
-            throw new Error("fixture control request timed out after 5000 ms");
+            throw new Error("unavailable");
         };
         const { driver, armDir, exits } = ending("eidnara", stack, calls);
         traceClose(driver, calls);
         expect(await driver.event(end1)).toEqual({});
         expect(calls).toEqual(["settle", "summarizer", "closed", "settle", "summarizer"]);
         expect(exits).toEqual([]);
+        const failed =
+            'Error: fixture control history-summarizer-live answered {"id":1,"ok":false,"error":{"code":"Error: unavailable","message":""}}';
         expect(waits(armDir).map((w) => [w.at, w.passes, w.outcome, w.error])).toEqual([
-            [
-                "before_close",
-                0,
-                "read_failed",
-                "Error: fixture control request timed out after 5000 ms",
-            ],
-            [
-                "after_close",
-                0,
-                "read_failed",
-                "Error: fixture control request timed out after 5000 ms",
-            ],
+            ["before_close", 0, "read_failed", failed],
+            ["after_close", 0, "read_failed", failed],
         ]);
+    });
+
+    test.each([
+        "history-summarizer-live",
+        "block-order-judging-live",
+    ])("a %s request that times out closes its own connection, and the finish reads the capture counters on the stack's control", async (slow) => {
+        const calls: string[] = [];
+        const controlPath = join(tmp(), "c");
+        // The fixture holds its answer to the `slow` command until the counter read is pending.
+        const late: (() => void)[] = [];
+        const server = createServer((socket) => {
+            socket.on("error", () => undefined);
+            socket.on("data", (chunk) => {
+                const { id, command } = JSON.parse(chunk.toString());
+                calls.push(command.name);
+                const answer = () =>
+                    socket.write(`${JSON.stringify({ id, ok: true, result: { live: false } })}\n`);
+                if (command.name === slow) late.push(answer);
+                else answer();
+            });
+        });
+        server.listen(controlPath);
+        servers.push(server);
+        // The stack's control client ends on the reply to a request it stopped waiting for
+        // (Eidnara `FixtureControlClient`), which fails the counter read on the same client.
+        let closed = false;
+        const onStackControl = async (): Promise<boolean> => {
+            closed = true;
+            throw new Error("fixture control request timed out");
+        };
+        const stack = new DaemonStack({ arm: "eidnara" } as DaemonContext);
+        const inner = {
+            child: { pid: PID + 10 } as { pid: number } | null,
+            controlPath,
+            historySummarizerLive: onStackControl,
+            blockOrderJudgingLive: onStackControl,
+            settledSourceCapture: async (ms: number) => {
+                calls.push(`capture:${ms}`);
+                for (const answer of late.splice(0)) answer();
+                await Bun.sleep(5);
+                if (closed) throw new Error("fixture control connection closed");
+                return { admitted: 2, completed: 2 };
+            },
+            terminateHost: async () => {
+                inner.child = null;
+            },
+        };
+        (stack as unknown as { stack: unknown }).stack = inner;
+        const { driver, armDir, exits } = ending("eidnara", stack, calls, {
+            backgroundReadMs: 20,
+        });
+        expect(await driver.event(end1)).toEqual({});
+        await driver.finish();
+        expect(exits).toEqual([]);
+        expect(waits(armDir).map((w) => [w.at, w.outcome, w.error])).toEqual(
+            ["before_close", "after_close", "finish"].map((at) => [
+                at,
+                "read_failed",
+                `Error: fixture control ${slow} timed out after 20 ms`,
+            ]),
+        );
+        expect(calls.at(-1)).toBe("capture:30000");
+        expect(captureRecord(armDir)).toMatchObject({ error: null, unread_generations: 0 });
     });
 
     test("a liveness reading that fails because the daemon exited ends the wait, and the session end reports the exit", async () => {

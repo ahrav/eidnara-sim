@@ -131,6 +131,8 @@ export interface DriverOptions extends Omit<HostContext, "root" | "model" | "arm
     backgroundSettleMs?: number;
     /** The pause between two readings of a background wait; `BACKGROUND_POLL_MS` when absent. */
     backgroundPollMs?: number;
+    /** How long one liveness request of a background wait waits for its answer; `LIVENESS_REQUEST_MS` by default. */
+    backgroundReadMs?: number;
     /**
      * Sessions whose every user turn the driver snapshots before the prompt, so `lastTurnWork`
      * can give the user-sim the work of the turn before the one it is about to send.
@@ -1570,8 +1572,11 @@ export class HostDriver implements ArmDriver {
      * bounds the `settle` of a pass, the start of each control request and the pause between
      * passes: a pass that begins at or past the limit, a `settle` still pending at it, and a
      * first control answered at or past it end the wait as `deadline` with no further request.
-     * A control request open at the limit is awaited to its answer, so the fixture control holds
-     * no request of the wait once the wait returns, and a reading that finds both idle counts
+     * A liveness request open at the limit is awaited to its answer or to its own timeout
+     * (`LIVENESS_REQUEST_MS`). Liveness requests travel on connections of their own
+     * (`DaemonStack.backgroundLive`), so the stack's control connection, which carries the
+     * capture counters and the review drains, holds no request of the wait, and a liveness reply
+     * that arrives after its timeout reaches a closed socket. A reading that finds both idle counts
      * whenever it returns.
      *
      * A fault's daemon restart in flight ends before each pass reads the daemon. A `settle` that
@@ -1635,7 +1640,7 @@ export class HostDriver implements ArmDriver {
             if (Date.now() >= until) return end("deadline");
             let live: { summarizer: boolean; judging: boolean } | null;
             try {
-                live = await daemon.backgroundLive(until);
+                live = await daemon.backgroundLive(until, this.o.backgroundReadMs);
             } catch (caught) {
                 // A restart that began during the reading decides which daemon the failure belongs to.
                 await this.restarting.catch(() => undefined);
