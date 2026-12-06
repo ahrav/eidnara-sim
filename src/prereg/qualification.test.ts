@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { auditedBuild, capabilitiesOf, capabilityGaps, DAEMON_VARIANTS } from "../hosts/profiles";
 import { loadPrereg, loadQualification } from "../scenario/inputs";
 import {
+    bindBuilds,
     buildRefusal,
     promptCachingOf,
     QUALIFICATIONS,
@@ -1181,4 +1182,85 @@ test("a reviewer arm is contrasted with the eidnara arm beside a build contrast,
     expect(buildRefusal(retest, w9, ["host", "eidnara", "eidnara-reviewer"])).toBeNull();
     expect(buildRefusal(retest, main, ["eidnara"])).toBeNull();
     expect(buildRefusal(retest, main, ["eidnara-reviewer"])).not.toBeNull();
+});
+
+const RSW_MEM1 = ["RMS", "RMSH", "RMM", "RMMH", "RMP", "RMPH"] as const;
+
+test("the rsw-mem1 registrations keep their registered content at every revision, on seeds no earlier registration lists", () => {
+    // Each digest is the registration's at revision 1, which names no build. A later revision
+    // binds a campaign's two builds (`bindBuilds`) and holds every other value as registered.
+    const digests: Record<(typeof RSW_MEM1)[number], string> = {
+        RMS: "2efb560cd6b595c0067850be1e617ee3013271e8a24cd392eaf59d227eb2b9f2",
+        RMSH: "0c4592c780c7bb07e257a230e5cdc66ed2a3398de4258cb5613bd6556fc7230c",
+        RMM: "545d1faa17b18fedd4c9b9cf40f9d0f7c9c4bdecb5ae0d68f20d2fae5ba193e3",
+        RMMH: "7e45cf5d0a6d2743e1e7763d778873d38161dfa72448acd819fbae22c4214cf1",
+        RMP: "25eb927c0ea3c3c3aa0dd0ed0618f82e16023b40f5b370b78c92cb675423663d",
+        RMPH: "3a4c542c0f21d59e4eff238c20dabac6fd1a55aa1b9797c5d33084e9732749f6",
+    };
+    const seeds: number[] = [];
+    for (const id of RSW_MEM1) {
+        const { builds, ...registered } = loadQualification(id);
+        expect(qualificationHash({ ...registered, revision: 1 })).toBe(digests[id]);
+        expect(builds?.reference.label ?? "eval/w15").toBe("eval/w15");
+        seeds.push(...registered.seeds, ...(registered.holdout?.seeds ?? []));
+    }
+    expect(seeds).toHaveLength(13);
+    expect(new Set(seeds).size).toBe(13);
+    const earlier = QUALIFICATIONS.slice(0, QUALIFICATIONS.indexOf("RMS")).flatMap((id) => {
+        const q = loadQualification(id);
+        return [...q.seeds, ...(q.holdout?.seeds ?? [])];
+    });
+    expect(seeds.filter((seed) => earlier.includes(seed))).toEqual([]);
+});
+
+test("a revision that binds a campaign's builds runs the eidnara arm on the candidate and against itself on eval/w15, and refuses a third build", () => {
+    const ref = (label: string) => {
+        const build = auditedBuild(label);
+        if (!build) throw new Error(`${label} names no audited build`);
+        return { label: build.label, commit: build.commit };
+    };
+    // `eval/w9` stands for a campaign's candidate: an audited build other than the reference.
+    const [candidate, w15, third] = [ref("eval/w9"), ref("eval/w15"), ref("eval/wM")];
+    for (const id of RSW_MEM1) {
+        const q = loadQualification(id);
+        const tier = loadPrereg(q.tier);
+        const bound = bindBuilds(q, candidate, w15, q.builds !== undefined);
+        expect(() => bindBuilds(bound, third, w15)).toThrow(
+            `qualification ${id} revision ${bound.revision} names the builds eval/w9 and eval/w15; a second bind starts a new campaign (--new-campaign)`,
+        );
+        expect(bindBuilds(bound, third, w15, true)).toMatchObject({
+            revision: bound.revision + 1,
+            builds: { current: third, reference: w15 },
+        });
+        expect(validateQualification(bound, tier)).toEqual([]);
+        expect(bound.revision).toBe(q.revision + 1);
+        expect(bound.builds).toEqual({
+            current: candidate,
+            reference: w15,
+            contrasts: [["eidnara", "eidnara"]],
+        });
+        expect(qualificationHash(bound)).not.toBe(qualificationHash(q));
+        expect({ ...bound, revision: q.revision, builds: q.builds } as typeof q).toEqual(q);
+        // A revision that names no build admits the `host` run and refuses a daemon arm.
+        const { builds: _, ...unbound } = bound;
+        expect(buildRefusal(unbound, null, ["host"])).toBeNull();
+        expect(buildRefusal(unbound, w15, ["eidnara"])).toBe(
+            `qualification ${id} revision ${bound.revision} names no build; freeze a build revision (scripts/bind-builds.ts) before a run with a daemon arm`,
+        );
+        // A seed is three runs: `host`, which binds no build, and `eidnara` on each build.
+        expect(buildRefusal(bound, null, ["host"])).toBeNull();
+        expect(buildRefusal(bound, candidate, ["eidnara"])).toBeNull();
+        expect(buildRefusal(bound, w15, ["eidnara"])).toBeNull();
+        expect(buildRefusal(bound, third, ["eidnara"])).toBe(
+            `qualification ${id} runs on eval/w9 (${candidate.commit}) and its reference arms on eval/w15 (${w15.commit}); the build clone holds eval/wM (${third.commit})`,
+        );
+        // A candidate enters `AUDITED_BUILDS` before a revision can name it.
+        const unaudited = { label: "rsw-mem1/half", commit: "1".repeat(40) };
+        expect(validateQualification(bindBuilds(q, unaudited, w15, true), tier)).toEqual([
+            `builds.current: ${unaudited.commit} is not an audited build`,
+        ]);
+        expect(validateQualification(bindBuilds(q, w15, w15, true), tier)).toEqual([
+            "builds.reference: names the current build",
+        ]);
+    }
 });

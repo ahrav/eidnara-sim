@@ -175,8 +175,94 @@ holds no job and uses no CPU, so the next session would open after about
 two seconds plus the host's close and start, and the reviews of the ended
 session's last messages would run inside it, after its block was composed.
 
+On a build with `block_order_judging` a drained capture queue starts a
+judging run, which asks its batches one after another: between two of its
+calls the busy set holds no job while the run is live. The daemon starts
+the run in its answer to the `memory.capture.next` that the plugin's
+capture drain sends once its last capture is submitted, and Pi's shutdown
+hook aborts the drain. The driver's `session_end` handling therefore waits
+twice (`settleBackground` in `src/hosts/driver.ts`): with the host session
+open (`before_close`), so the drain can send that request, and after the
+close and before the store checks (`after_close`). Each pass first waits
+for the open background jobs (`settle`, below) and then reads the fixture's
+`history-summarizer-live` and `block-order-judging-live` controls; a live
+reading is followed by the next pass after 250 ms. The harness reads the
+daemon's two controls and holds no reading of the plugin's drain, so an idle
+reading with the host session open leaves the drain's last request
+unobserved. A wait ends:
+
+- `unconfirmed`, at the first `before_close` pass that reads neither live:
+  a `memory.capture.next` the drain sends after that reading starts a
+  judging run that the `after_close` wait reads, and a drain the close ends
+  before that request leaves its rows unjudged;
+- `settled`, at the first `after_close` or `finish` pass that reads neither
+  live;
+- `deadline`, once the wait's limit has passed with no pass that read both
+  idle (the limit is described below);
+- `drain_unanswered`, at an unanswered review drain, since the control
+  takes one request at a time;
+- `read_failed`, at a reading that fails on a running daemon; the record
+  holds the error and the event goes on;
+- `daemon_gone`, at a daemon that exited, which the session end then
+  reports as an unexpected exit;
+- `jobs_unsettled`, at a `settle` that passes the scheduler's job deadline,
+  which stops the run as on a probe turn; a resume delivers the
+  `session_end` again (below).
+
+The limit is 1,200,000 ms at a session end and 30,000 ms at the finish, and
+it applies to each wait on its own, counted from that wait's start: a
+session end can spend the limit once before the close and once after it.
+The limit bounds the `settle` of a pass, the start of each control request
+and the pause between passes. A pass that begins at or past the limit, a
+`settle` still pending at the limit, and a first control answered at or
+past the limit end the wait as `deadline` with no further request. A
+liveness request that is open at the limit is awaited to its answer or to
+its own timeout of 5,000 ms, and a reading that finds both idle counts
+whenever it returns. Each liveness request travels on a connection of its
+own to the fixture's control socket (`fixtureLive` in `src/hosts/arms.ts`),
+which a timeout closes. The stack's control connection, which carries the
+capture counters and the review drains, takes no liveness request, so a
+liveness reply that arrives after its timeout reaches a closed socket and
+the counter read that follows a `read_failed` wait has its connection.
+
+A daemon restart in flight ends before each pass reads the daemon, so a
+pass reads the replacement. The stop that reads the final store waits the
+same way (`finish`), after a `before_close` wait when a session is open,
+and reads the capture counters whatever the wait's outcome. A `settle` that
+rejects in that `before_close` wait (the run is stopping) is recorded as
+`jobs_unsettled`; the finish completes its teardown, throws the same error
+to the scheduler, and leaves the arm's `failed` state null, so a resume
+finishes the arm. That path takes the `settle` callback's own rejection
+alone, once its `jobs_unsettled` line is written. Every other error of the
+wait, a failed write of its line among them, and the finish's own failures
+(an unread counter generation, a failed store archive, a failed teardown)
+stay recorded as `failed`.
+
+Each wait appends one line to `<arm>/background-wait.jsonl`: `session`,
+`at`, `started_wall_ms`, `wall_ms`, `passes` (the readings taken),
+`summarizer_live` and `judging_live` (the readings that found each worker
+live), `outcome`, `error`, `daemon` (the pid and start time of the daemon
+read), and `resumed: true` on a wait of a `session_end` that a resume
+delivered to a reopened session. `judging_live` above 0 records a judging
+run that a reading found, and `judging_live` 0 records that every reading
+found the judging idle. A build whose hermetic host stack exposes no
+`blockOrderJudgingLive` gets no wait, no control request, and no file.
+
+The arm's observation in `capabilities.json` (`background_waits`,
+`readBackgroundWaits` in `src/run/capabilities.ts`) and the evidence
+report's "Background waits" table count every line of the file by boundary
+and by outcome, with the waits on a resumed daemon and the unreadable
+lines, so a later `settled` line stands beside an earlier `deadline` line
+of the same session. `settled` alone records the daemon idle at its
+boundary. Every other outcome is a boundary the arm passed with that
+idleness unread, and a `resumed` line reads the daemon the resume started.
+The counts are a reported caveat and add no capability mismatch: the arm's
+turns ran on the registered capabilities either way, and the reader of a
+comparison decides from the counts whether the judging of an arm's final
+captures is in its store.
+
 On an arm whose profile sets `memory_reviewer`, the driver's `session_end`
-handling therefore runs a settle step after the host session closed
+handling then runs a settle step
 (`settleReviews` in `src/hosts/driver.ts`):
 
 1. it waits for the open background jobs (`settle`, the scheduler's
@@ -260,7 +346,11 @@ bound projects, so the step's drain runs the project's reviews. This holds
 for a `session_end` its last turn's stop stranded, one a recoverable stop
 cut (the job deadline above, a host teardown, a daemon exit found at the
 session end), and one a kill left undelivered. Every other arm runs no
-step and writes no file. A
+step and writes no file. An arm whose daemon variant has
+`block_order_judging` on the bound build (`waitsOnBackground` in
+`src/run/run.ts`) owes the background wait at every `session_end`, so a
+resume delivers its pending `session_end` the same way; the waits of the
+delivered event carry `resumed: true` and the replacement daemon's pid. A
 pass settles nothing while a project's reviews wait out the 60 s after a
 failed stage-1 request or its review holds are at their bound, so a drain
 that meets either returns with reviews still queued, which the worker runs
@@ -511,7 +601,8 @@ the variants read there:
 
 | Build | Commit | Variants | Read for |
 |---|---|---|---|
-| `eval/wM` (`AUDITED_EIDNARA`, the current build) | `26fa24760` | all three | the tier M campaign (WM, WMH, WMP, WMPH): `main` `21134bc94` (which holds the w9 PRs as merged: #1232, #1236 to #1243) plus the heads of Eidnara #1246 (a read's freshness judged by the consumers a search serves from) and #1247 (a review on evidence written after the memory by a writer who may change it, the delivered block's memories first, and the review-metadata quota in the status block), and one commit that changes a test of `memory_reviewer/classifier.rs` alone |
+| `eval/w15` (`AUDITED_EIDNARA`, the current build) | `5820ee202` | all three | the rsw-mem1 campaigns (RMS, RMSH, RMM, RMMH, RMP, RMPH), as their comparison build: `main` at Eidnara #1265, which holds the block-order judging (the marks that order the lasting rows of the block, #1258, and a refused judging call asked again in halves, #1260) and the element of rows the block leaves out for room (#1257) |
+| `eval/wM` | `26fa24760` | all three | the tier M campaign (WM, WMH, WMP, WMPH): `main` `21134bc94` (which holds the w9 PRs as merged: #1232, #1236 to #1243) plus the heads of Eidnara #1246 (a read's freshness judged by the consumers a search serves from) and #1247 (a review on evidence written after the memory by a writer who may change it, the delivered block's memories first, and the review-metadata quota in the status block), and one commit that changes a test of `memory_reviewer/classifier.rs` alone |
 | `eval/w9` | `4c293f183` | all three | the reviewer campaign (W5S, W5SH, W5P): `main` `ea12bff2a` plus the heads of Eidnara #1236 (the block's closing sentence), #1237 (the dated replacement mark), #1238 (named files), #1232 (failed-command records), #1239 (the durable-text redactor), and #1240 to #1243 (the memory reviewer) |
 | `main-ea12bff2a` | `ea12bff2a` | all three | the reference arm of the reviewer campaign (W5S, W5SH, W5P): `main` with the PRs of `eval/w4` as merged, plus #1233 (general talk classed `status`) and #1235 (a user's sentence approved by the speaker its extractor names) |
 | `eval/w4` | `6aabc77e1` | all three | the correctness retest (W4S, W4SH, W4P): `main` `228f9fb74` (which holds the merged Eidnara #1221 to #1224) plus the open heads of #1230, #1227, #1228, and #1229 |
@@ -526,7 +617,11 @@ current one and a reference, so one arm on each is a registered contrast
 
 A run binds the first registered build whose commit its build clone holds,
 whose table registers every daemon variant its arms run, and whose copies of
-those variants' source files match the clone's working tree. The manifest
+those variants' source files match the clone's working tree. Two builds
+whose listed sources are equal bind alike by that rule, so a run under a
+qualification with a `builds` section binds by identity: the registered
+build whose commit is the clone's `HEAD`, with the same variant and source
+checks, and a clone at any other commit is refused. The manifest
 records the bound build as `eidnara_build` (`commit`, `label`, and the
 capability values of each variant the arms run), a resume must bind the same
 build, and the arm's evidence is checked against that build's values. One
@@ -534,8 +629,9 @@ sim revision therefore runs a campaign's arms on its current build and
 a reference arm on its reference build, each run with its own `SIM_CONFIG`
 (`docs/run-command.md`, campaign `config`). The `eval/w9`, `eval/w4`,
 `eval/w3-all`, `eval/w2b`, and `eval/w2` entries keep the earlier
-registrations bound to the commits they name. `eval/wM` has the current
-table (`DAEMON_VARIANTS`), `eval/w9` has its own (`W9_VARIANTS`),
+registrations bound to the commits they name. `eval/w15` has the current
+table (`DAEMON_VARIANTS`), `eval/wM` has its own (`WM_VARIANTS`),
+`eval/w9` has its own (`W9_VARIANTS`),
 `main-ea12bff2a` and `eval/w4` share one (`W4_VARIANTS`), since every probe
 of that table holds at both commits, `eval/w3-all` has its own
 (`W3_VARIANTS`), and the two w2 builds share one (`W2_VARIANTS`). The table
@@ -600,7 +696,7 @@ host (`memory_reviewer`); the current build keeps all six values:
 | `memory_review` | `false`: the daemon reads no `memory_reviewer` key | `true`: under the user-tier switch the daemon's worker reviews the stored memories of a project in two stages through its host's model execution, and in `contest` mode writes a `disputed` label (the Kernel's `mark_disputed`: the memory leaves the block and stays on explicit search) or a `contested` mark on a user statement (`crates/daemon/src/memory_reviewer/`, Eidnara #1240 to #1243) |
 | `memory_reviewer` | fixture variants `false`, production `eidnara-host` `true` | `true` on all three: the fixture builds its `Handler` `with_memory_reviewer_host`, so the worker runs in it as under `eidnara-host`, and its control socket answers `review-drain` |
 
-The current build differs from the w9 build in two more, on every variant:
+The wM build differs from the w9 build in two more, on every variant:
 
 | Capability | `eval/w9` (and every earlier build) | `eval/wM` |
 |---|---|---|
@@ -800,6 +896,47 @@ writes when a store holds more claim descriptors than one walk examines,
 and `readReviewerLog` reads both forms of each. The other capability
 values stand.
 
+The current build differs from the wM build in one more, on every variant:
+
+| Capability | `eval/wM` (and every earlier build) | `eval/w15` |
+|---|---|---|
+| `block_order_judging` | `false`: the daemon holds no `block_order` module, and the block orders its lasting rows by category and object id | `true`: a drained capture queue starts a judging run (`crates/daemon/src/block_order/judging.rs`): up to 4 calls of up to 40 user statements each under a session id `eidnara-block_order:<16 hex>`, with the system text that opens `You sort statements that a user made to a coding agent`, and after a refused call up to 12 calls on its halves; a run logs `daemon: block order judging ended: <class>`; the marks order the lasting rows of `<project-memory>`, which ends with an `<ALSO_IN_MEMORY>` element naming the kinds of row it leaves out for room; the fixture answers `block-order-judging-live` and `history-summarizer-live` (Eidnara #1257, #1258, #1260) |
+
+At `5820ee202` the verdict against `eval/w15` is `unchanged` (314 probe
+readings over the three variants), and each earlier build's commit stays
+`unchanged` against its own table. From `26fa24760` to `5820ee202` every
+probe of the wM table holds (verdict `reread`), and the one reading the w15
+table replaces is the absence of `block_order` in `crates/daemon/src/lib.rs`.
+Sixteen audited sources change: `direct_host_fixture.rs` (the judging
+control), `canonical_memory.rs` (the marks and the order of the lasting
+rows), `config.rs`, `history_open_items.rs` (a status line's key is any
+text in parentheses on one line, so a line with a key outside the claim-key
+grammar retires as the keyed ones do), `lib.rs`, `m0_compose.rs` and
+`memory_render.rs` (the `<ALSO_IN_MEMORY>` element), `memory_capture.rs`
+(the judging start), `memory_capture/failures.rs`,
+`memory_capture/native.rs`, `memory_reviewer/review_cycle.rs`,
+`named_files.rs`, `transform.rs`, `hermetic-host.ts` (the two liveness
+calls), the kernel client's `state.ts`, and `eidnara-search/execute.ts`.
+The w15 table adds `block_order.rs`, `block_order/judging.rs` and the
+plugin's capture drain (`packages/opencode-plugin/src/shared/memory-capture.ts`)
+to its audited sources: the daemon starts a judging run in its answer to the
+drain's `memory.capture.next` on a drained queue, so a change to the drain's
+loop asks for a reading of the judging's start. It also adds the daemon's
+request producer (`crates/daemon/src/history_summarizer_producer.rs`), which
+writes the judging's system text and empty tool list into the request frame
+it hands to the host runtime; the proxy classifies the request by both, so
+a change to the producer asks for a reading of that frame. The table also
+adds the host-runtime steps that carry the frame's system text to the Pi and
+OpenCode adapters (`protocol.rs`, the `Request::Send` dispatcher `mod.rs`,
+`supervisor.rs`, `backend.rs` and `opencode.rs` under
+`crates/host-runtime/src/model_execution/`, beside the
+Pi adapter `pi.rs` and its hook, which every table lists), so a change to
+one of them asks for a reading of the forwarded text. The source list pins
+these listed steps; Pi and the provider client shape the final request body
+past them. `statementText` (`src/evidence/stages.ts`) keeps the
+`<ALSO_IN_MEMORY>` element's lines, which hold no value a literal reader
+takes for a statement's.
+
 ## Prompt caching
 
 A qualification registers `prompt_caching: "on"` or `"off"` for all its
@@ -845,6 +982,7 @@ The call record names how many the proxy placed as `cache_points_placed`:
 | `memory_capture` | the plugin's `streamSimple` call with the model from Pi's registry (`packages/pi-plugin/src/memory-capture-native.ts`) | system, the one user message; system alone on a `system` build, whose executor removes the message's marker |
 | `history_summarizer`, `context_researcher`, `memory_classifier` | the daemon's model-execution backend: a child `pi --print --mode json --no-session --no-tools` from the daemon's Pi closure, with its own home and a provider extension that sets the proxy's address | system, last user message, placed by the proxy; system alone on a `system` build |
 | `memory_reviewer_stage1`, `memory_reviewer_stage2` | the same backend and child `pi`, for the memory reviewer's two request kinds (`docs/proxy.md`, Component tags) | system alone, placed by the proxy: every build with the reviewer is a `system` build |
+| `block_order_judging` | the same backend and child `pi`, for a judging run's calls (`docs/proxy.md`, Component tags) | system alone, placed by the proxy: every build with the judging is a `system` build |
 | `user-sim`, `judge` | the harness, straight to the proxy | none; their bodies are the same under both values, and the report prices them at the run's table |
 
 The host arm and the Eidnara arms therefore run under one policy, set by

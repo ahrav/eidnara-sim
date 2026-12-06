@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewerBlock } from "../hosts/arms";
+import { auditEidnara } from "../hosts/audit";
 import {
     AUDITED_BUILDS,
     type AuditedBuild,
@@ -40,6 +41,7 @@ import {
     openItemsOf,
     daemonCachePoints as placeFor,
     type ReviewerStatusObservation,
+    readBackgroundWaits,
     readDaemonStatus,
     readPluginLog,
     readReviewDrains,
@@ -817,6 +819,33 @@ describe("audited daemon capabilities", () => {
         );
     });
 
+    test("a change to the plugin's capture drain alone, to the daemon's request producer alone, or to one host-runtime step that forwards the system text alone, asks for a reading of that file and refuses the run", () => {
+        for (const source of [
+            "packages/opencode-plugin/src/shared/memory-capture.ts",
+            "crates/daemon/src/history_summarizer_producer.rs",
+            "crates/host-runtime/src/model_execution/protocol.rs",
+            "crates/host-runtime/src/model_execution/mod.rs",
+            "crates/host-runtime/src/model_execution/supervisor.rs",
+            "crates/host-runtime/src/model_execution/backend.rs",
+            "crates/host-runtime/src/model_execution/opencode.rs",
+        ]) {
+            const repo = tmp();
+            git(repo, "init", "-q");
+            const head = commit(repo, source, "a\n");
+            const record = { ...DAEMON_VARIANTS["direct-host-fixture"], probes: [] };
+            const variants = { "direct-host-fixture": record };
+            const audited = [{ commit: head, label: "test", variants }];
+            expect(requireAuditedVariants(repo, ["eidnara"], audited)?.label).toBe("test");
+            const edited = commit(repo, source, "b\n");
+            const report = auditEidnara(repo, edited, head, variants);
+            expect(report.verdict).toBe("reread");
+            expect(report.variants[0]?.changed).toEqual([source]);
+            expect(() => requireAuditedVariants(repo, ["eidnara"], audited)).toThrow(
+                `direct-host-fixture capabilities were read at ${head} (test), and ${source} changed since`,
+            );
+        }
+    });
+
     test("a clone binds the registered build its sources match, and a build without the arm's variant is passed over", () => {
         const repo = tmp();
         git(repo, "init", "-q");
@@ -1308,6 +1337,69 @@ test("a reviewer arm's enqueued lines are held to the delivery group its build d
     expect(armMismatches(arm([quota], "eidnara"), wM)).toEqual([
         "daemon.log holds 1 memory reviewer lines of a review, but the arm leaves the reviewer switch off",
     ]);
+});
+
+test("the background waits are counted from background-wait.jsonl by boundary and outcome, and the arm's observation carries them", () => {
+    const root = armRoot([PI_ON]);
+    const path = join(root, "..", "background-wait.jsonl");
+    // A build whose fixture reports no liveness writes no `background-wait.jsonl`.
+    expect(readBackgroundWaits(path)).toMatchObject({ waits: 0, unreadable: 0 });
+    const wait = (at: string, outcome: string, extra: object = {}) =>
+        JSON.stringify({
+            session: "s-1",
+            at,
+            started_wall_ms: 1_000,
+            wall_ms: 2_000,
+            passes: 1,
+            summarizer_live: 0,
+            judging_live: 0,
+            outcome,
+            error: null,
+            daemon: { pid: 7, start: "1" },
+            ...extra,
+        });
+    writeFileSync(
+        path,
+        [
+            // Session s-1: the job deadline ends the `before_close` wait as `jobs_unsettled`, and
+            // the two `resumed` lines are the waits of the daemon the resume started.
+            wait("before_close", "jobs_unsettled", { error: "DeadlineOverrun: jobs stayed open" }),
+            wait("before_close", "unconfirmed", { resumed: true }),
+            wait("after_close", "settled", { resumed: true }),
+            // `readBackgroundWaits` counts each of these five lines as unreadable and reads on.
+            wait("before_close", "deadline", { at: { toString: null } }),
+            wait("before_close", "deadline", { at: ["before_close"] }),
+            "null",
+            "7",
+            "[]",
+            wait("before_close", "deadline", { session: "s-2" }),
+            wait("after_close", "read_failed", { session: "s-2", error: "Error: control closed" }),
+            wait("finish", "settled", { session: null }),
+            wait("finish", "idle"),
+            '{"session":"s-3","at":"before_',
+            "",
+        ].join("\n"),
+    );
+    const seen = observeArm("eidnara", "pi", root, { agent: 2 });
+    expect(seen.background_waits).toEqual({
+        waits: 6,
+        by_at: { before_close: 3, after_close: 2, finish: 1 },
+        by_outcome: {
+            settled: 2,
+            unconfirmed: 1,
+            deadline: 1,
+            jobs_unsettled: 1,
+            drain_unanswered: 0,
+            daemon_gone: 0,
+            read_failed: 1,
+        },
+        resumed: 2,
+        unreadable: 7,
+        first_errors: ["DeadlineOverrun: jobs stayed open", "Error: control closed"],
+    });
+    // `armMismatches` returns the same list with and without `background_waits`.
+    const { background_waits: _, ...unread } = seen;
+    expect(armMismatches(seen)).toEqual(armMismatches(unread));
 });
 
 test("the settle steps are totalled from review-drain.jsonl", () => {
@@ -2337,6 +2429,51 @@ test("on a build whose hook keeps a background call's cache writes to the system
     for (const odd of [undefined, 7, { capabilities: null }, { capabilities: { v: null } }]) {
         expect(backgroundCachePointsOf(odd)).toBe("system-and-message");
     }
+});
+
+test("a judging call gets the system prompt's cache point alone and is held to the caching condition, to a plugin arm, and to a build that declares the judging", () => {
+    const sent = (): ConverseBody => ({
+        system: [{ text: "You sort statements that a user made to a coding agent." }],
+        messages: [{ role: "user", content: [{ text: "1. Deploy from the release branch." }] }],
+    });
+    const body = sent();
+    expect(placeFor("system")(body, "block_order_judging")).toBe(1);
+    expect(body.system).toEqual([...(sent().system ?? []), POINT]);
+    expect(body.messages).toEqual(sent().messages);
+    expect(placeFor("system")(body, "block_order_judging")).toBe(0);
+
+    const live: Record<string, CachingCount> = {};
+    noteRequest(live, "block_order_judging", 1, 1);
+    noteRequest(live, "block_order_judging", 0);
+    expect(cachingMismatches("on", { components: live })).toEqual([
+        "1 of 2 block_order_judging requests carry no cache point, but the run registers prompt caching on",
+    ]);
+
+    const empty = join(tmp(), "r");
+    mkdirSync(empty);
+    const host = observeArm("host", "pi", empty, { agent: 4, block_order_judging: 2 });
+    expect(armMismatches(host)).toEqual(["2 block_order_judging calls on a host-only arm"]);
+
+    const current = AUDITED_BUILDS[0];
+    const w2b = auditedBuild("eval/w2b") as AuditedBuild;
+    expect(current.variants["direct-host-fixture"]?.block_order_judging).toBe(true);
+    expect(w2b.variants["direct-host-fixture"]?.block_order_judging).toBe(false);
+    const root = captured(armRoot([PI_ON, PASS]));
+    daemonLog(root, []);
+    const calls = (judging: number) =>
+        observeArm("eidnara", "pi", root, {
+            agent: 2,
+            memory_capture: 1,
+            block_order_judging: judging,
+        });
+    // The judging starts when a capture queue drains, so both counts fit a build that declares it.
+    expect(armMismatches(calls(3), current)).toEqual([]);
+    expect(armMismatches(calls(0), current)).toEqual([]);
+    const earlier = armMismatches(calls(0), w2b);
+    expect(armMismatches(calls(3), w2b)).toEqual([
+        ...earlier,
+        "3 block_order_judging calls, which eval/w2b does not declare",
+    ]);
 });
 
 test("a reviewer request gets the system prompt's cache point by the build's layout, and each stage is held to carry one", () => {

@@ -661,6 +661,58 @@ lies in each (`docs/time.md`): the campaign's six scenarios span 14.29 to
 | WMP | 204 | `5a05950b` | 3839 | 0.3335 | 0.5807 |
 | WMPH | 605 | `abace4b6` | 1983 | 0.3021 | 0.5913 |
 
+Qualifications RMS (`prereg/RMS.json`, diagnosed split, fresh seeds) and
+RMSH (`prereg/RMSH.json`, held-out split) run a candidate build against
+the `eval/w15` build at tier S with prompt caching on; RMM
+(`prereg/RMM.json`) and RMMH (`prereg/RMMH.json`) run the same contrast at
+tier M. Each seed is the lowest of its split that no
+revision of a registration lists, no run used at any tier, and its tier
+compiles. Diagnosed tier S: 110, 111, and 112, above the listed 101 to
+109. Diagnosed tier M: 218, 220, 221, and 222; each of 201 to 216 is
+listed or refuses at tier M, and 217 and 219 refuse at tier M placement.
+Held-out: each of 601 to 617 is listed or used; tier S compiles 618 and
+620 and refuses 619, so RMSH runs 618 and 620, and RMMH runs 619 and 621,
+the two lowest that RMSH leaves and tier M compiles. The pilots RMP
+(`prereg/RMP.json`) and RMPH (`prereg/RMPH.json`) run the next seed of
+each split at tier M, 223 and 622. The rule read no outcome data, and no run of any of the thirteen
+seeds existed when it was applied. A tier S diagnosed scenario holds 50
+sessions and 90 probes, and a held-out one 25 sessions and 45 probes.
+Revision 1 names no build, and the hashes in the scenario table are its
+scenarios'. A campaign freezes the next revision of the registrations it
+runs with a `builds` section that names its candidate build and `eval/w15`
+(`docs/run-command.md`, Freezing a build revision); the revision changes
+each scenario's hash and no other value of the scenario, and the freeze
+adds one row per registration at the top of the revisions table, which
+holds each revision's digest and scenario hashes. A registration that
+names builds is bound again only for a new campaign
+(`bind-builds.ts --new-campaign`); the current-build cell of that row names
+the revision and build it replaces, whose runs measured the same seeds.
+
+| Registration | Seed | `scenario_hash` | Events | Largest BM25 ratio | Largest cosine |
+|---|---|---|---|---|---|
+| RMS | 110 | `591f2709` | 1138 | 0.2858 | 0.5071 |
+| RMS | 111 | `aac8324c` | 607 | 0.2752 | 0.5035 |
+| RMS | 112 | `01a0af21` | 1207 | 0.2844 | 0.5488 |
+| RMSH | 618 | `4c353759` | 312 | 0.2948 | 0.5648 |
+| RMSH | 620 | `62fa8343` | 829 | 0.2993 | 0.5328 |
+| RMM | 218 | `0873c144` | 3313 | 0.3088 | 0.5510 |
+| RMM | 220 | `b4e4ce52` | 3442 | 0.3439 | 0.5807 |
+| RMM | 221 | `c439e3af` | 6353 | 0.3341 | 0.5807 |
+| RMM | 222 | `8f9b6741` | 4139 | 0.3080 | 0.5807 |
+| RMMH | 619 | `c9499cc5` | 1651 | 0.3021 | 0.5913 |
+| RMMH | 621 | `c34260bf` | 1573 | 0.2999 | 0.5913 |
+| RMP | 223 | `4dc9e58b` | 3270 | 0.3345 | 0.5807 |
+| RMPH | 622 | `81e19574` | 2169 | 0.3051 | 0.5913 |
+
+| Registration | Revision | Digest | Current build | Reference build | Seed and `scenario_hash` |
+|---|---|---|---|---|---|
+| RMS | 1 | `2efb560c` | none | none | 110 `591f2709`, 111 `aac8324c`, 112 `01a0af21` |
+| RMSH | 1 | `0c4592c7` | none | none | 618 `4c353759`, 620 `62fa8343` |
+| RMM | 1 | `545d1faa` | none | none | 218 `0873c144`, 220 `b4e4ce52`, 221 `c439e3af`, 222 `8f9b6741` |
+| RMMH | 1 | `7e45cf5d` | none | none | 619 `c9499cc5`, 621 `c34260bf` |
+| RMP | 1 | `25eb927c` | none | none | 223 `4dc9e58b` |
+| RMPH | 1 | `3a4c542c` | none | none | 622 `81e19574` |
+
 ## Known limits
 
 - A revised decision (P3) asks its task again in the workspace the agent

@@ -340,6 +340,7 @@ export function requirePlainArtifacts(out: string, arms: readonly string[]): voi
         join(arm, "resources.jsonl"),
         join(arm, "daemon.log"),
         join(arm, "review-drain.jsonl"),
+        join(arm, "background-wait.jsonl"),
         join(arm, "store.img"),
         join(arm, "transcripts.json"),
         join(arm, "clock", "offset"),
@@ -609,6 +610,7 @@ export function requireFreshArmRoots(out: string, arms: readonly string[]): void
         "store.img",
         "daemon.log",
         "review-drain.jsonl",
+        "background-wait.jsonl",
         "transcripts.json",
         "resources.jsonl",
         "state.json",
@@ -1479,16 +1481,18 @@ export interface EidnaraBuild {
 /**
  * Binds the build clone to a registered audited build for the arms in `order` and returns what
  * the manifest records of it; refuses a clone that matches no registered build, and an arm whose
- * profile declares a capability its variant lacks on the bound build.
+ * profile declares a capability its variant lacks on the bound build. `atHead` binds the build
+ * whose commit is the clone's `HEAD` (`requireAuditedVariants`).
  */
 export function bindEidnaraBuild(
     checkout: string,
     order: readonly string[],
     builds?: readonly AuditedBuild[],
+    atHead = false,
 ): EidnaraBuild | null {
     let build: AuditedBuild | null;
     try {
-        build = requireAuditedVariants(checkout, order, builds);
+        build = requireAuditedVariants(checkout, order, builds, atHead);
     } catch (caught) {
         throw new HarnessFailure((caught as Error).message);
     }
@@ -1505,6 +1509,16 @@ export function bindEidnaraBuild(
         capabilities[variant] = capabilitiesOf(record);
     }
     return { commit: build.commit, label: build.label, capabilities };
+}
+
+/**
+ * Whether every `session_end` of `arm` owes the driver's background wait: the bound build runs
+ * the block-order judging on the arm's daemon variant. The manifest records the capability, so
+ * the scheduler reads the answer before a resume starts the daemon.
+ */
+export function waitsOnBackground(arm: string, build: EidnaraBuild | null): boolean {
+    const variant = armProfile(arm).daemon;
+    return variant !== null && build?.capabilities[variant]?.block_order_judging === true;
 }
 
 export interface ArmConfig {
@@ -1601,6 +1615,24 @@ export function runPriceTable(run: {
     return table;
 }
 
+/**
+ * The audited build the clone at `checkout` binds for a run of `order` under the registration
+ * `q`. A registration that names its builds compares commits, so its run binds the build at the
+ * clone's `HEAD`; any other run binds by the audited sources (`requireAuditedVariants`). The
+ * run is refused where `q` admits no run of `order` on the bound build (`buildRefusal`).
+ */
+export function bindRegisteredBuild(
+    checkout: string,
+    q: Qualification | null,
+    order: readonly string[],
+    builds?: readonly AuditedBuild[],
+): EidnaraBuild | null {
+    const build = bindEidnaraBuild(checkout, order, builds, q?.builds !== undefined);
+    const refusal = q ? buildRefusal(q, build, order) : null;
+    if (refusal !== null) throw new HarnessFailure(refusal);
+    return build;
+}
+
 /** Returns the run's manifest and this invocation's preflight result. */
 export async function loadManifest(
     o: RunOptions,
@@ -1611,14 +1643,8 @@ export async function loadManifest(
     /** Preflight probes the environment once the build is known to match the audited daemon capabilities. */
     const supplied = checks !== undefined;
     /** The audited build the clone binds for `order`; a caller that supplies its own preflight result binds none. */
-    const bind = (order: readonly string[]) => {
-        if (supplied) return null;
-        const build = bindEidnaraBuild(o.config.eidnara_checkout, order);
-        const q = qualificationOf(o);
-        const refusal = q ? buildRefusal(q, build, order) : null;
-        if (refusal !== null) throw new HarnessFailure(refusal);
-        return build;
-    };
+    const bind = (order: readonly string[]) =>
+        supplied ? null : bindRegisteredBuild(o.config.eidnara_checkout, qualificationOf(o), order);
     const probe = async (order: readonly string[]) => {
         if (checks) return checks;
         bind(order);
@@ -2759,6 +2785,7 @@ async function runArms(
                 return withUserTurns(calls, turns, arm, session);
             },
             settle: () => scheduler.quiesceJobs(),
+            waitsOnBackground: waitsOnBackground(arm, manifest.eidnara_build),
             watchTurns: (session) => windowed.has(session),
             now,
         });

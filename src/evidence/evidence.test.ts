@@ -1473,6 +1473,32 @@ test("evidence-run reads a run directory and writes only under --out", () => {
         join(dir, "eidnara", "review-drain.jsonl"),
         `${JSON.stringify({ session: "s-2", started_wall_ms: 1_000, wall_ms: 3_500, settled: 2, error: null })}\n`,
     );
+    // Session s-2: the `before_close` wait ends as `deadline` with the judging live, and the
+    // `after_close` wait ends as `settled`.
+    const wait = (at: string, outcome: string) =>
+        JSON.stringify({
+            session: "s-2",
+            at,
+            started_wall_ms: 1_000,
+            wall_ms: 2_000,
+            passes: 1,
+            summarizer_live: 0,
+            judging_live: outcome === "deadline" ? 1 : 0,
+            outcome,
+            error: null,
+            daemon: { pid: 7, start: "1" },
+        });
+    writeFileSync(
+        join(dir, "eidnara", "background-wait.jsonl"),
+        [
+            // `loadRun` counts the two lines whose `at` is an object and an array as unreadable.
+            JSON.stringify({ ...JSON.parse(wait("finish", "settled")), at: { toString: null } }),
+            JSON.stringify({ ...JSON.parse(wait("finish", "settled")), at: ["finish"] }),
+            wait("before_close", "deadline"),
+            wait("after_close", "settled"),
+            "",
+        ].join("\n"),
+    );
     writeFileSync(
         join(dir, "requests.jsonl"),
         [...((r.parts as Map<string, RequestPart> | null) ?? [])]
@@ -1611,6 +1637,9 @@ test("evidence-run reads a run directory and writes only under --out", () => {
     });
     expect(report).toContain(
         `| run | eidnara | off | later_statement 1 | 0 | 0 quota lines; projects at quota: no reading | 0 | chat_model: 0 keep, 1 flagged (${haiku}) | 0 | 0 | 0 | disputed 1 | 0 left for a reader, 0 unapplied | 0 | 1 steps (1 at session ends, 0 before clock advances), 2 runs settled, 2.5 s in all, 2.5 s the longest, 0 with an error | 0 | memory_reviewer_stage1 1 | no reading |`,
+    );
+    expect(report).toContain(
+        "| run | eidnara | 2 (1 before a close, 1 after a close, 0 at the finish) | settled 1, deadline 1 | 0 | 2 |",
     );
     expect(report).toContain("| run | eidnara | q-1 | P1 | fail |");
     // The loaded records hold each request's digest and length; the log supplies the part ids.
@@ -2355,7 +2384,7 @@ test("the report's reviewer section renders each arm's log, settle steps, gatewa
             run("G", "eidnara-reviewer", { ...delivered, log: earlierLog }),
         ]).split("\n");
         const at = report.indexOf("### Memory reviewer");
-        expect(report.slice(at + 6, report.indexOf("### Context health", at) - 1)).toEqual([
+        expect(report.slice(at + 6, report.indexOf("### Background waits", at) - 1)).toEqual([
             `| A | eidnara-reviewer | on | current_work 1, later_statement 1 | 0 | 0 quota lines; projects at quota: no reading | 1 | chat_model: 0 keep, 1 flagged (${haiku}); none: 1 keep, 0 flagged (none) | 1 | fenced 1 | 0 | contested 1 | 0 left for a reader, 0 unapplied | 0 | 3 steps (2 at session ends, 1 before clock advances), 3 runs settled, 5.0 s in all, 6.0 s the longest, 1 with an error, 1 drains answered after their step | 2, oldest unconsumed commit 543.7 s at most | memory_reviewer_stage1 1, memory_reviewer_stage2 1 | open in 1 of 2 readings, last open | unread | unread |`,
             "| B | eidnara | off | 0 | 0 | 0 quota lines; projects at quota: no reading | 0 | 0 | 0 | 0 | 0 | 0 | 0 left for a reader, 0 unapplied | 0 | none | 0 | 0 | no reading | 2 live, 1 retired | 0 live, 0 retired |",
             "| D | host | off | 0 | 0 | 0 quota lines; projects at quota: no reading | 0 | 0 | 0 | 0 | 0 | 0 | 0 left for a reader, 0 unapplied | 0 | none | 0 | memory_reviewer_stage1 3 | no reading | unread | unread |",

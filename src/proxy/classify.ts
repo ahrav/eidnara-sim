@@ -22,6 +22,13 @@ const REVIEWER_STAGE1_SYSTEM = "You screen one stored memory of a coding project
  * starts with the marker of the reviewed memory, `[ref-1 <run token>]`.
  */
 const REVIEWER_STAGE2_STEP = 'Answer with exactly one JSON object {"v":1,"step":{...}}';
+/**
+ * How the system text of a block-order judging request starts (Eidnara
+ * `crates/daemon/src/block_order.rs`, `SYSTEM_PROMPT`). The request lists no tool, and its user
+ * message numbers the user statements it asks about: up to 40 in a batch's request and 1 to 20
+ * in the request of a part of a refused batch.
+ */
+const BLOCK_ORDER_SYSTEM = "You sort statements that a user made to a coding agent";
 const ASSERTABLE = new Set<string>(["user-sim", "judge"]);
 
 function blockText(blocks: unknown): string {
@@ -58,6 +65,8 @@ function infer(body: ConverseBody): Component {
     if (system.includes(REVIEWER_STAGE2_STEP) && lastUser.startsWith("[ref-1 ")) {
         return "memory_reviewer_stage2";
     }
+    // A judging request quotes user statements, so its rule also precedes the two below.
+    if (tools.length === 0 && system.startsWith(BLOCK_ORDER_SYSTEM)) return "block_order_judging";
     if (all.includes("<new_messages>")) return "history_summarizer";
     const summarizes = /summar/i.test(system) && tools.length === 0;
     if (system.includes("context summarization assistant") || summarizes)

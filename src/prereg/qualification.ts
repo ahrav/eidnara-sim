@@ -59,6 +59,12 @@ export const QUALIFICATIONS = [
     "WMH",
     "WMP",
     "WMPH",
+    "RMS",
+    "RMSH",
+    "RMM",
+    "RMMH",
+    "RMP",
+    "RMPH",
 ] as const;
 /**
  * Control items a qualification adds to its scenarios. `wrong-project-lookup` asks each P8 lookup
@@ -472,17 +478,53 @@ export const referenceBuildArms = (q: Qualification): string[] => [
 ];
 
 /**
+ * The next revision of `q` with a `builds` section: every run arm with a daemon runs on
+ * `current` and is contrasted with the same arm on `reference`. The revision's digest differs
+ * from `q`'s, so a scenario compiled under `q` is compiled again under the revision. A `q` that
+ * names builds is bound again only for a new campaign (`newCampaign`), whose seeds the earlier
+ * revision's runs have measured.
+ */
+export function bindBuilds(
+    q: Qualification,
+    current: BuildRef,
+    reference: BuildRef,
+    newCampaign = false,
+): Qualification {
+    if (q.builds && !newCampaign) {
+        throw new Error(
+            `qualification ${q.id} revision ${q.revision} names the builds ${q.builds.current.label} and ${q.builds.reference.label}; a second bind starts a new campaign (--new-campaign)`,
+        );
+    }
+    const contrasts = q.arms.run
+        .filter((arm) => isArmName(arm) && armProfile(arm).daemon !== null)
+        .map((arm) => [arm, arm]);
+    return { ...q, revision: q.revision + 1, builds: { current, reference, contrasts } };
+}
+
+/**
+ * The registrations whose runs compare a candidate build with a reference build: a run of one
+ * with a daemon arm starts only under a revision that names both builds.
+ */
+export const BUILD_FROZEN: readonly string[] = ["RMS", "RMSH", "RMM", "RMMH", "RMP", "RMPH"];
+
+/**
  * Why a run of `order` whose build clone bound `bound` is outside `q.builds`, or null: the run
  * binds the current build, or it binds the reference build and runs reference arms alone. A
- * registration without the section accepts any audited build, and a run without a daemon binds
- * none.
+ * run without a daemon binds none and is admitted under every revision. A registration of
+ * `BUILD_FROZEN` without the section refuses a run with a daemon arm; any other registration
+ * without the section accepts any audited build.
  */
 export function buildRefusal(
     q: Qualification,
     bound: BuildRef | null,
     order: readonly string[],
 ): string | null {
-    if (!q.builds || bound === null) return null;
+    if (bound === null) return null;
+    if (!q.builds) {
+        return BUILD_FROZEN.includes(q.id)
+            ? `qualification ${q.id} revision ${q.revision} names no build; freeze a build revision (scripts/bind-builds.ts) before a run with a daemon arm`
+            : null;
+    }
     const { current, reference } = q.builds;
     if (bound.commit === current.commit) return null;
     const name = (b: BuildRef) => `${b.label} (${b.commit})`;

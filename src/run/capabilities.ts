@@ -13,6 +13,7 @@ import {
 import { join } from "node:path";
 import { blockMarks, bodyText, injectedBlocks, searchRoute } from "../evidence/stages";
 import { payloadManifest, processMemoryBlock, progressBlock, reviewerBlock } from "../hosts/arms";
+import type { BackgroundWaitRecord } from "../hosts/driver";
 import {
     type ArmProfile,
     AUDITED_BUILDS,
@@ -44,6 +45,7 @@ export const EIDNARA_COMPONENTS = [
     "memory_classifier",
     "context_researcher",
     ...REVIEWER_COMPONENTS,
+    "block_order_judging",
 ] as const;
 
 /** What an arm's run evidence shows it ran. */
@@ -109,6 +111,85 @@ export interface ArmObservation {
     prompt_caching?: CachingObservation;
     /** The memory reviewer's log lines, drains, and gateway calls; absent on observations recorded before they were read. */
     reviewer?: ReviewerObservation;
+    /** The arm's background waits; absent on observations recorded before they were read. */
+    background_waits?: BackgroundWaitObservation;
+}
+
+/** The outcomes a line of `background-wait.jsonl` records (`BackgroundWaitRecord`). */
+const BACKGROUND_OUTCOMES = [
+    "settled",
+    "unconfirmed",
+    "deadline",
+    "jobs_unsettled",
+    "drain_unanswered",
+    "daemon_gone",
+    "read_failed",
+] as const satisfies readonly BackgroundWaitRecord["outcome"][];
+
+/**
+ * An arm's waits for the daemon's history summarizer and block-order judging, as the lines of
+ * `background-wait.jsonl` record them. Every line counts once, so a wait a resume repeats stands
+ * beside the earlier wait it repeats. `settled` alone records the daemon idle at its boundary:
+ * each other outcome is a boundary the arm passed with that idleness unread. The counts are
+ * reported with the arm and add no mismatch, since the arm's turns ran on the registered
+ * capabilities either way.
+ */
+export interface BackgroundWaitObservation {
+    /** Readable lines, one per wait. */
+    waits: number;
+    by_at: Record<BackgroundWaitRecord["at"], number>;
+    by_outcome: Record<BackgroundWaitRecord["outcome"], number>;
+    /** Waits whose readings come from the daemon a resume started (`resumed`). */
+    resumed: number;
+    /** Lines of any other shape. */
+    unreadable: number;
+    /** The first three errors the waits recorded. */
+    first_errors: string[];
+}
+
+/** Reads `background-wait.jsonl`, one wait per line; an absent file holds no wait. */
+export function readBackgroundWaits(path: string): BackgroundWaitObservation {
+    const out: BackgroundWaitObservation = {
+        waits: 0,
+        by_at: { before_close: 0, after_close: 0, finish: 0 },
+        by_outcome: Object.fromEntries(BACKGROUND_OUTCOMES.map((o) => [o, 0])) as Record<
+            BackgroundWaitRecord["outcome"],
+            number
+        >,
+        resumed: 0,
+        unreadable: 0,
+        first_errors: [],
+    };
+    eachLine(path, (line) => {
+        if (line === "") return;
+        let record: { at?: unknown; outcome?: unknown; error?: unknown; resumed?: unknown };
+        try {
+            record = JSON.parse(line);
+        } catch {
+            out.unreadable++;
+            return;
+        }
+        const at = record?.at;
+        const outcome = record?.outcome as BackgroundWaitRecord["outcome"];
+        const error = record?.error;
+        if (
+            !(at === "before_close" || at === "after_close" || at === "finish") ||
+            !BACKGROUND_OUTCOMES.includes(outcome) ||
+            !(error === null || typeof error === "string") ||
+            !(record.resumed === undefined || record.resumed === true)
+        ) {
+            out.unreadable++;
+            return;
+        }
+        out.waits++;
+        out.by_at[at]++;
+        out.by_outcome[outcome]++;
+        if (record.resumed === true) out.resumed++;
+        if (typeof error === "string" && out.first_errors.length < 3) {
+            out.first_errors.push(error.slice(0, 300));
+        }
+    });
+    return out;
 }
 
 /** One stage-1 decider's decisions in the daemon's log, with the models its lines name. */
@@ -526,8 +607,8 @@ export function noteRequest(
 }
 
 /**
- * The model calls the daemon runs itself: the summarizer, the classifier, the researcher, and the
- * two stages of the memory reviewer. On Pi its model-execution backend starts a child `pi` from
+ * The model calls the daemon runs itself: the summarizer, the classifier, the researcher, the
+ * two stages of the memory reviewer, and the block-order judging. On Pi its model-execution backend starts a child `pi` from
  * the daemon's own Pi closure, with a private home and Pi's built-in model list, so the model
  * definition the arm writes (`piModelName`) stays outside it.
  */
@@ -536,6 +617,7 @@ const DAEMON_CALLERS: readonly string[] = [
     "memory_classifier",
     "context_researcher",
     ...REVIEWER_COMPONENTS,
+    "block_order_judging",
 ];
 
 /**
@@ -1879,6 +1961,7 @@ export function observeArm(
         daemon_routes: readDaemonRoutes(join(armRoot, "..", "daemon.log")),
         daemon_status: readDaemonStatus(join(armRoot, "..", "resources.jsonl")),
         reviewer: observeReviewer(join(armRoot, ".."), components),
+        background_waits: readBackgroundWaits(join(armRoot, "..", "background-wait.jsonl")),
     };
 }
 
@@ -2342,8 +2425,10 @@ export function fusedAnswerShare(search: ArmObservation["search"], unranked = 0)
  * failed-command records in the final store,
  * contested statements in the block and in search results, the consumer-behind note of a search
  * result, waiting lines outside a history
- * block's newest summarized segment, the `process_memory` block in the daemon's status, and the
- * lifecycle progress block on the fused route.
+ * block's newest summarized segment, the `process_memory` block in the daemon's status, the
+ * lifecycle progress block on the fused route, and the judging's model calls. A build with
+ * `block_order_judging` starts a judging run when a capture queue drains, so an arm with no
+ * drained queue makes no judging call and stands as recorded.
  */
 function buildMismatches(
     profile: ArmProfile,
@@ -2489,6 +2574,10 @@ function buildMismatches(
             `all ${status.read_errors} daemon status reads failed, so the status ${label} declares is unverified`,
         );
     }
+    const judging = o.components.block_order_judging ?? 0;
+    if (!caps.block_order_judging && judging > 0) {
+        out.push(`${judging} block_order_judging calls, which ${label} does not declare`);
+    }
     return out;
 }
 
@@ -2534,11 +2623,16 @@ function captureMismatches(profile: ArmProfile, o: ArmObservation): string[] {
  * source that fixes those variants' capabilities match the clone's working tree. With no such
  * build the recorded capabilities may describe another daemon than the one built, and the run
  * stops before it starts one. A run whose arms use no daemon binds none.
+ *
+ * Two builds whose listed sources are equal bind alike by that rule. `atHead` binds by identity
+ * for a registration that names its builds by commit: the candidates are the registered builds
+ * whose commit is the clone's `HEAD`, and a clone at any other commit is refused.
  */
 export function requireAuditedVariants(
     checkout: string,
     arms: readonly string[],
     builds: readonly AuditedBuild[] = AUDITED_BUILDS,
+    atHead = false,
 ): AuditedBuild | null {
     const variants = [
         ...new Set(arms.map((a) => armProfile(a).daemon).filter((v) => v !== null)),
@@ -2562,8 +2656,18 @@ export function requireAuditedVariants(
         }
         return null;
     };
+    let candidates = builds;
+    if (atHead) {
+        const head = git(["rev-parse", "--verify", "HEAD^{commit}"]).stdout.toString().trim();
+        candidates = builds.filter((build) => build.commit === head);
+        if (candidates.length === 0) {
+            throw new Error(
+                `${checkout} is at commit ${head || "(unread)"}, which is the commit of no audited build; a registration that names its builds binds the audited build at the clone's HEAD`,
+            );
+        }
+    }
     const refusals: string[] = [];
-    for (const build of builds) {
+    for (const build of candidates) {
         const why = refusal(build);
         if (why !== null) {
             refusals.push(why);

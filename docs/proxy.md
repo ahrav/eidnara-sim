@@ -64,9 +64,9 @@ rest. The writer refuses a record that lacks any field below.
 | `stripped` | Request fields the proxy removed, keyed by path; present only when it removed one |
 | `arrival` | The request's arrival ordinal within its proxy process, assigned at the first byte; a resume replays records by this ordinal, falling back to `started_wall_ms` then `seq` for records written before it existed |
 | `request` | The forwarded body: `sha256` of the JSON handed upstream (after `stripped` removals), its UTF-8 `bytes`, and `parts`, the ids of its stored parts in body order (see Request bodies); present on every classified call of a run that stores bodies |
-| `cache_points_placed` | Cache point blocks the proxy placed in the forwarded body before storing it, through `GatewayOptions.cachePoints`; present only when above 0. A caching-on run places cache points on a daemon-run call (`history_summarizer`, `memory_classifier`, `context_researcher`, `memory_reviewer_stage1`, `memory_reviewer_stage2`) whose body carries none: Pi's two, or the system prompt's alone on a build whose `background_cache_points` is `system` (`docs/hosts.md`, Prompt caching) |
+| `cache_points_placed` | Cache point blocks the proxy placed in the forwarded body before storing it, through `GatewayOptions.cachePoints`; present only when above 0. A caching-on run places cache points on a daemon-run call (`history_summarizer`, `memory_classifier`, `context_researcher`, `memory_reviewer_stage1`, `memory_reviewer_stage2`, `block_order_judging`) whose body carries none: Pi's two, or the system prompt's alone on a build whose `background_cache_points` is `system` (`docs/hosts.md`, Prompt caching) |
 | `cache_gap` | On a run with prompt caching on (`docs/hosts.md`), for every call but the harness's own (`user-sim`, `judge`, and `rejected` records carry none): `ttl_ms`, the provider's default cache lifetime the gap is read against (300,000), and `session`, the scenario and wall time (`scenario_ms`, `wall_ms`) from the answer of the previous served call of the same arm, component, model, and session, whose conversation this call extends, to this call's answer; `null` for the first such call. A call's answer time is its receipt plus `first_byte_ms` on both clocks, so the backoff of the proxy's upstream retries falls on the call that waited; `first_byte_ms` also holds the delay of a `slow_stream` fault (2 s by default), which moves that call's answer time by as much; a call with no answer byte keeps its receipt. A call is served when the provider answered it with cache-read or cache-write tokens, the usage that shows it read or wrote the cache. The gap is read when the record is written, against the calls written before it, so when the later-answered of two overlapping calls of one key is written first, it measures from the call before both and the earlier-answered one records 0; an arm's agent calls run one at a time. A resume rebuilds the answer times from the call log. A session's first call reads only the tools and system prompt an earlier call wrote; which earlier call sent the same ones is read from the stored request parts, since Pi's system prompt names the session's workspace |
-| `origin_turn` | On a `memory_capture`, `memory_classifier`, `history_summarizer`, `memory_reviewer_stage1`, or `memory_reviewer_stage2` call: the session's preceding user turn, when the call was received outside a user turn (`turn` is null: between turns, or in a `session_end` event, where a reviewer arm's settle step runs) or after the next turn began and before that turn's first agent answer was recorded; absent otherwise |
+| `origin_turn` | On a `memory_capture`, `memory_classifier`, `history_summarizer`, `memory_reviewer_stage1`, `memory_reviewer_stage2`, or `block_order_judging` call: the session's preceding user turn, when the call was received outside a user turn (`turn` is null: between turns, or in a `session_end` event, where the driver's background waits and a reviewer arm's settle step run) or after the next turn began and before that turn's first agent answer was recorded; absent otherwise |
 
 ## Request bodies
 
@@ -136,6 +136,18 @@ reviewer request. Stage 1 runs on the registered stage-1 model and stage 2
 on the arm's side model, and the record's `model` names which
 (`docs/report.md`, Cost). `tests/fixtures/reviewer/requests.json` holds
 one request of each kind as the daemon's child Pi sends it.
+
+A request of Eidnara's block-order judging is the component
+`block_order_judging`: it lists no tool, and its system text starts with
+`You sort statements that a user made to a coding agent`
+(`crates/daemon/src/block_order.rs`, `SYSTEM_PROMPT`). Its user message
+numbers the user statements it asks about, up to 40 in a batch's request
+and 1 to 20 in the request of a part of a refused batch, and both carry
+the same system text. The rule runs with the reviewer's rules, before the
+summarizer and native-compaction rules, since a statement can quote
+`<new_messages>` or name a summary. The model answers the call; it runs
+on the arm's side model after the turn whose capture drained the queue, so
+its record may name an origin turn.
 
 `GatewayOptions.observe` receives a `call_started` event with the component
 and the number of cache point blocks in the forwarded body (`cache_points`)

@@ -22,6 +22,7 @@ export const COMPONENTS = [
     "context_researcher",
     "memory_reviewer_stage1",
     "memory_reviewer_stage2",
+    "block_order_judging",
     "user-sim",
     "judge",
     "other",

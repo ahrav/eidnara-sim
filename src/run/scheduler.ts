@@ -49,7 +49,8 @@ export interface ArmDriver {
     reap?(): Promise<void>;
     /**
      * Whether every `session_end` of the arm owes a step only the driver's `session_end` runs
-     * (the settle step of an arm that runs the memory reviewer). A resume then reopens the
+     * (the settle step of an arm that runs the memory reviewer, the background wait of an arm
+     * whose build runs the block-order judging). A resume then reopens the
      * session of a pending `session_end` with a fresh host and delivers the event.
      */
     settlesSessionEnds?(): boolean;
