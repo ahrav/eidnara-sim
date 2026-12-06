@@ -698,8 +698,13 @@ const WM_PROBES = [
 ];
 const BLOCK_ORDER = "crates/daemon/src/block_order.rs";
 const BLOCK_ORDER_JUDGING = "crates/daemon/src/block_order/judging.rs";
-/** The files the judging probes of the `eval/w15` build read. */
-const W15_SOURCES = [BLOCK_ORDER, BLOCK_ORDER_JUDGING];
+const CAPTURE_DRAIN = "packages/opencode-plugin/src/shared/memory-capture.ts";
+/**
+ * The files the judging probes of the `eval/w15` build read, and the plugin's capture drain
+ * (`flushMemoryCapture`): the daemon starts a judging run in its answer to the drain's
+ * `memory.capture.next` on a drained queue, so the drain's loop decides when a run starts.
+ */
+const W15_SOURCES = [BLOCK_ORDER, BLOCK_ORDER_JUDGING, CAPTURE_DRAIN];
 const BEFORE_W15_PROBES = [
     probe("block_order_judging", "crates/daemon/src/lib.rs", "block_order", false),
 ];

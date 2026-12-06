@@ -448,6 +448,7 @@ test("the w15 build adds the block-order judging to the wM table, with the liven
         expect(current.sources.slice(record.sources.length)).toEqual([
             "crates/daemon/src/block_order.rs",
             "crates/daemon/src/block_order/judging.rs",
+            "packages/opencode-plugin/src/shared/memory-capture.ts",
         ]);
     }
     for (const earlier of AUDITED_BUILDS.slice(1)) {
