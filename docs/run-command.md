@@ -394,21 +394,27 @@ campaign's pilots, each WM's arms, contrasts, build contrast, and side
 model over one seed: WMP the diagnosed c8 seed 204 (`fresh_seeds`, C8's
 events for the seed), and WMPH the held-out seed 605 (W5P's events).
 
-`--qualification RMS` (`prereg/RMS.json`, revision 1) and
-`--qualification RMSH` (`prereg/RMSH.json`, revision 1) run a candidate
+`--qualification RMS` (`prereg/RMS.json`) and
+`--qualification RMSH` (`prereg/RMSH.json`) run a candidate
 build against the `eval/w15` build (`5820ee202`) at tier S on Pi with
 `prompt_caching: "on"`, with the arms `host` and `eidnara` on the plain
 search route, the contrast `eidnara` against `host`, W5S's control, its
-no-source control, and its harm probes. They name no build and no side
-model: the campaign binds each `eidnara` run to its build through the
-run's own `config` (Campaign supervisor, below), the run's manifest
-records the build, and each build is an audited build of the campaign's
-sim revision. A seed is three runs launched together: `host`, `eidnara`
-on `eval/w15`, and `eidnara` on the candidate. RMS runs the fresh
+no-source control, and its harm probes. They name no side model. Revision
+1 names no build, since a campaign's candidate commit exists only when
+the campaign starts. Before a campaign's first measured run, the next
+revision of each registration it runs is frozen with a `builds` section
+(Freezing a build revision, below): `current` is the candidate,
+`reference` is `eval/w15`, and the one contrast is `eidnara` on the
+candidate against `eidnara` on `eval/w15`. A seed is three runs launched
+together: `host`, which binds no build, `eidnara` on `eval/w15`, and
+`eidnara` on the candidate; each `eidnara` run binds its build through
+the run's own `config` (Campaign supervisor, below), the run's manifest
+records it, and a run whose build clone holds any third audited build is
+refused. RMS runs the fresh
 diagnosed seeds 110, 111, and 112; RMSH runs the held-out seeds 618 and
 620 and reports apart from RMS. `--qualification RMM`
-(`prereg/RMM.json`, revision 1) and `--qualification RMMH`
-(`prereg/RMMH.json`, revision 1) are the same registration at tier M. RMM
+(`prereg/RMM.json`) and `--qualification RMMH`
+(`prereg/RMMH.json`) are the same registration at tier M. RMM
 runs the fresh diagnosed seeds 218, 220, 221, and 222 and registers
 `replicates` of `eidnara` on 218 and 220: a second `eidnara` run of each
 build for each of those seeds, in its own run directory, launched with
@@ -418,11 +424,37 @@ run's finalize steps end with `grade-reviewer`. The budget is $900 to
 $2,600 for RMS's nine runs, $500 to $1,600 for RMSH's six, $11k to $32k
 for RMM's sixteen, and $1.5k to $6k for RMMH's six, at the `v2` table.
 
-`--qualification RMP` (`prereg/RMP.json`, revision 1) and
-`--qualification RMPH` (`prereg/RMPH.json`, revision 1) are that
+`--qualification RMP` (`prereg/RMP.json`) and
+`--qualification RMPH` (`prereg/RMPH.json`) are that
 campaign's pilots at tier M, each with RMM's arms, contrast, and controls
 over one fresh seed: RMP the diagnosed seed 223, and RMPH the held-out
 seed 622.
+
+Freezing a build revision. A registration's file holds one revision, and
+git holds the earlier ones. For a campaign with the candidate commit `C`:
+
+1. `C` enters `AUDITED_BUILDS` (`src/hosts/profiles.ts`) under its own
+   label, with the variant table that `bun scripts/audit-eidnara.ts
+   <build clone> C eval/w15` shows to hold at `C` (verdict `unchanged` or
+   `reread`; `broken` asks for a table of its own).
+2. `bun scripts/bind-builds.ts <candidate label> eval/w15 <registration>...`
+   writes the next revision of each named registration: `revision` plus
+   one and the `builds` section, every other value as registered
+   (`bindBuilds` in `src/prereg/qualification.ts`). The script validates
+   every revision before it writes the first file and prints each new
+   digest; a build outside `AUDITED_BUILDS` is refused.
+3. A scenario's manifest carries its registration's digest, so each
+   scenario of the registration is compiled again and gets a new
+   `scenario_hash`; the revisions table of `docs/scenario.md` records each
+   revision's digest and hashes.
+4. The commit that holds steps 1 to 3 is the sim revision every run of
+   the campaign pins. A run binds the registration by digest, so a run
+   started under an earlier revision is read from the commit that holds
+   that revision.
+
+The test `the rsw-mem1 registrations keep their registered content at
+every revision` holds each registration to its revision 1 content apart
+from `revision` and `builds`.
 
 `--qualification PCH` (`prereg/PCH.json`, revision 1) is the prompt-caching
 pilot: tier M on Pi over C8H's held-out seed 605 with `host` and `eidnara`
@@ -517,7 +549,8 @@ both trees are part of the run identity. Before taking the lease, every artifact
 replaces (`journal.jsonl`, `calls.jsonl`, `requests.jsonl`, the manifest, the scenario, the
 fault and preflight files, `tape.jsonl`, `pairing.jsonl`, `downstream.jsonl`, this process's staging names for the lease, the
 scenario, and the manifest, and each arm's `resources.jsonl`, clock offset,
-`state.json`, `daemon.log`, `review-drain.jsonl`, `store.img`, `transcripts.json`, and the snapshot
+`state.json`, `daemon.log`, `review-drain.jsonl`, `background-wait.jsonl`, `store.img`,
+`transcripts.json`, and the snapshot
 and store-check files (`snapshots.jsonl`, `tools.jsonl`, `commands.jsonl`,
 `store-check.json`, `memory.json`), `capabilities.json`, plus this
 process's staging names for the clock offset and `state.json`) must be absent
@@ -531,7 +564,8 @@ are checked the same way); a symlink, a hard link, or another
 file type there is refused. A run whose journal is still empty refuses an
 output directory that already holds call, fault, preflight, tape, pairing, or
 downstream evidence, a `toolbin`, `interception`, or `hostbin` directory, or
-an arm's payload (`r`, `s`, `store.img`, `daemon.log`, `review-drain.jsonl`, `transcripts.json`,
+an arm's payload (`r`, `s`, `store.img`, `daemon.log`, `review-drain.jsonl`,
+`background-wait.jsonl`, `transcripts.json`,
 `resources.jsonl`, `state.json`, `opencode.launch`, `snapshot.git`,
 `snapshot-state.json`, and the snapshot and store-check files), since a fresh run would extend or delete them; a
 `journal.jsonl` with bytes but no complete entry is refused rather than

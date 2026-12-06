@@ -478,6 +478,22 @@ export const referenceBuildArms = (q: Qualification): string[] => [
 ];
 
 /**
+ * The next revision of `q` with a `builds` section: every run arm with a daemon runs on
+ * `current` and is contrasted with the same arm on `reference`. The revision's digest differs
+ * from `q`'s, so a scenario compiled under `q` is compiled again under the revision.
+ */
+export function bindBuilds(
+    q: Qualification,
+    current: BuildRef,
+    reference: BuildRef,
+): Qualification {
+    const contrasts = q.arms.run
+        .filter((arm) => isArmName(arm) && armProfile(arm).daemon !== null)
+        .map((arm) => [arm, arm]);
+    return { ...q, revision: q.revision + 1, builds: { current, reference, contrasts } };
+}
+
+/**
  * Why a run of `order` whose build clone bound `bound` is outside `q.builds`, or null: the run
  * binds the current build, or it binds the reference build and runs reference arms alone. A
  * registration without the section accepts any audited build, and a run without a daemon binds
