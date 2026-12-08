@@ -289,6 +289,16 @@ describe("delivery check", () => {
             seen.numbered_blocks,
             seen.unnumbered_blocks,
         ]).toEqual([5, 5, 3, 3]);
+        const alone = [...calls.slice(3), call("s-2", "e-3", "Task.")].map((c) =>
+            observeDelivery([c], parts(), [], order),
+        );
+        expect(alone.map((o) => [o.memory_blocks, o.numbered_blocks, o.unnumbered_blocks])).toEqual(
+            [
+                [1, 1, 0],
+                [1, 1, 1],
+                [0, 0, 0],
+            ],
+        );
     });
 
     test("a run with no owed note, or a note that reached no request of its turn, is invalid", () => {

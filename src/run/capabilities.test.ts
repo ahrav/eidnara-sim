@@ -2026,6 +2026,18 @@ test("evidence is read against the capabilities of the build the run bound", () 
     expect(armMismatches({ ...base, delivery: counted(3, 1) }, numbered)).toEqual([unnumbered(1)]);
     // A request with a block of each form counts in both counts.
     expect(armMismatches({ ...base, delivery: counted(4, 1) }, numbered)).toEqual([unnumbered(1)]);
+    const mixed = {
+        ...marked(1, 0, 0),
+        memory_blocks: 1,
+        numbered_blocks: 1,
+        unnumbered_blocks: 1,
+    };
+    expect(armMismatches({ ...base, delivery: mixed }, numbered)).toEqual([
+        "1 of 1 agent requests with a <project-memory> block carry it unnumbered, which numbered numbers in every Pi and OpenCode session",
+    ]);
+    expect(armMismatches({ ...base, delivery: mixed }, current)).toEqual([
+        `1 agent requests carry a numbered <project-memory> block, with the numbered note on its closing line, which ${current.label} does not declare`,
+    ]);
     expect(armMismatches({ ...base, delivery: counted(0, 4) }, numbered)).toEqual([unnumbered(4)]);
     // A delivery without an unnumbered_blocks field skips the unnumbered-block mismatch.
     expect(armMismatches({ ...base, delivery: marked(4, 2, 1) }, numbered)).toEqual([]);
