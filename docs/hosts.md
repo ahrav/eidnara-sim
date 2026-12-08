@@ -937,6 +937,47 @@ past them. `statementText` (`src/evidence/stages.ts`) keeps the
 `<ALSO_IN_MEMORY>` element's lines, which hold no value a literal reader
 takes for a statement's.
 
+A build that numbers its block reads with `NUMBERED_BLOCK_VARIANTS`, the
+w15 table with one more capability on every variant:
+
+| Capability | `eval/w15` (and every earlier build) | numbered build |
+|---|---|---|
+| `numbered_block` | `false`: each line of a delivered `<project-memory>` block that stands for a stored object opens with the object's id | `true`: in a Pi or OpenCode session (`session_row_handle` in `crates/daemon/src/canonical_memory.rs`, under `NUMBERED_BLOCK` in `config.rs`) each such line opens with `<n>: `, its number counted from 1 in the block's order, a `NAMED_FILES` or `ALSO_IN_MEMORY` line opens with its text (`line_carries_handle`), and the closing line is `NUMBERED_PROJECT_MEMORY_NOTE`: the closing sentence, a space, and ``The number that opens a line counts the entries of this block and is no memory id: `eidnara_search` on an entry's words returns the entries that match with their ids, and an id written inside a line names another memory, such as one that contests it.`` |
+
+The numbered table reads the block's composition, note, frame and
+named-file lines at `render_delivered_memory_block_with`,
+`project_memory_note(handle)` and `line_carries_handle` in place of the
+w15 readings of the same four, and reads `numbered_block` at
+`config.rs`, `lib.rs`, `canonical_memory.rs` and `memory_render.rs`. Its
+audited sources are the w15 table's. A build registers it by name in its
+`AUDITED_BUILDS` entry, and the audit reads a commit against it with a
+fourth argument, a name in `VARIANT_TABLES`:
+
+```sh
+bun scripts/audit-eidnara.ts <eidnara checkout> <commit> eval/w15 NUMBERED_BLOCK_VARIANTS
+```
+
+At `7f06f66a8` the verdict against `eval/w15` with this table is
+`reread`, and at `5820ee202` it is `broken` on every numbered reading.
+`statementText` reads a block whose closing line holds the numbered note
+without each line's opening number and without the closing line, so a
+numbered block's statements read as the object-id block's less the ids;
+`blockMarks` counts that closing line as the closing sentence. A
+`history_summarizer` request's `<project-memory>` block on a numbered
+build numbers its lines the same way and ends with no note
+(`render_history_summarizer_memory_block_with` in
+`history_summarizer_prompt.rs`): the source stage reads such a block
+without its line numbers when they count 1, 2, 3, ... in block order.
+A block's body ends before a line that opens with its own tag, where the
+renderer starts a block, so a `<project-memory>` tag quoted earlier in a
+prompt's prose opens no block over the delivered one.
+
+The audit's remedy for a fourth argument other than the build's own table
+registers the candidate under its own label with that table: on
+`reread` it prints the changed sources' diff and asks for a new
+`AUDITED_BUILDS` entry with the table as its variants, and on `broken`
+it names the table to revise.
+
 ## Prompt caching
 
 A qualification registers `prompt_caching: "on"` or `"off"` for all its
@@ -1330,6 +1371,19 @@ complete evidence only when the two agree:
     named file and no replacement, since the element needs a file an
     earlier session used and the mark a statement that replaced an
     observation.
+  - `delivery.numbered_blocks` counts the agent requests that carry a
+    `<project-memory>` block whose closing line holds the numbered note
+    (`numberedBlock` in `src/evidence/stages.ts`), and
+    `delivery.unnumbered_blocks` the agent requests that carry a block
+    whose closing line holds another text; a request with a block of each
+    form counts in both. Both counts read the system text and the user
+    messages' text blocks, where the plugin writes the block; a frame
+    inside a tool result reads as quoted content. A `numbered_blocks`
+    count above zero is a mismatch on a build without `numbered_block`. A
+    build with it numbers the block of every Pi and OpenCode session, so
+    each request counted in `unnumbered_blocks` is a mismatch; an
+    observation recorded before `unnumbered_blocks` was read leaves that
+    rule unread.
   - `statements.failed_commands` counts the committed failed-command
     records of the final store, live and retired: decisions of kind
     `TOOL_FAILURE` whose `object_registry` source id is `tool_failure` or

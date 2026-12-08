@@ -11,7 +11,13 @@ import {
     readSync,
 } from "node:fs";
 import { join } from "node:path";
-import { blockMarks, bodyText, injectedBlocks, searchRoute } from "../evidence/stages";
+import {
+    blockMarks,
+    bodyText,
+    injectedBlocks,
+    numberedBlock,
+    searchRoute,
+} from "../evidence/stages";
 import { payloadManifest, processMemoryBlock, progressBlock, reviewerBlock } from "../hosts/arms";
 import type { BackgroundWaitRecord } from "../hosts/driver";
 import {
@@ -1010,6 +1016,19 @@ export interface DeliveryObservation {
      * of an observation, with both days; absent on observations recorded before it was read.
      */
     replaced_blocks?: number;
+    /**
+     * Agent requests whose `<project-memory>` block is numbered, with the numbered note on its
+     * closing line, read from the system text and the user messages' text blocks; absent on
+     * observations recorded before it was read.
+     */
+    numbered_blocks?: number;
+    /**
+     * Agent requests that carry a `<project-memory>` block whose closing line holds no numbered
+     * note, read from the text `numbered_blocks` reads. A request with one block of each form
+     * counts here and in `numbered_blocks`. The field is absent on observations recorded before
+     * this count was read.
+     */
+    unnumbered_blocks?: number;
     /** The keyed open items in the requests' rendered history; absent on observations recorded before it was read. */
     open_items?: OpenItemObservation;
 }
@@ -1123,12 +1142,14 @@ export function observeDelivery(
         closing_blocks: 0,
         named_file_blocks: 0,
         replaced_blocks: 0,
+        numbered_blocks: 0,
+        unnumbered_blocks: 0,
         open_items: { blocks: 0, waiting_blocks: 0, stale_waiting_blocks: 0, stale_requests: [] },
     };
     const openItems = out.open_items as OpenItemObservation;
     let contestedBlocks = 0;
     let workBlocks = 0;
-    const marked = { closing: 0, named_files: 0, replaced: 0 };
+    const marked = { closing: 0, named_files: 0, replaced: 0, numbered: 0, unnumbered: 0 };
     const delivered = new Set<string>();
     const index = (event: string | null) => eventIndex.get(event ?? "") ?? -1;
     const backgrounds = [...new Set(notes.map((n) => n.background))];
@@ -1172,6 +1193,12 @@ export function observeDelivery(
             if (marks.some((m) => m.closing)) marked.closing++;
             if (marks.some((m) => m.named_files)) marked.named_files++;
             if (marks.some((m) => m.replaced)) marked.replaced++;
+            // The plugin writes its frame into system or user text; a frame inside a tool result is quoted content.
+            const framed = injectedBlocks(
+                [bodyText({ system: body.system }), ...userTexts(body)].join("\n"),
+            ).filter((b) => b.tag === "project-memory");
+            if (framed.some((b) => numberedBlock(b.body))) marked.numbered++;
+            if (framed.some((b) => !numberedBlock(b.body))) marked.unnumbered++;
         }
         const items = openItemsOf(given);
         openItems.blocks += items.blocks;
@@ -1218,6 +1245,8 @@ export function observeDelivery(
     out.closing_blocks = marked.closing;
     out.named_file_blocks = marked.named_files;
     out.replaced_blocks = marked.replaced;
+    out.numbered_blocks = marked.numbered;
+    out.unnumbered_blocks = marked.unnumbered;
     out.sessions = new Set(agentCalls.map((c) => c.session)).size;
     const owed = owingRequests(agentCalls, lastCapture, lastCall, statementSessions, projectOf);
     out.memory_due = owed.length > 0;
@@ -2509,6 +2538,11 @@ function buildMismatches(
             d?.replaced_blocks ?? 0,
             "render a statement dated as the replacement of an observation",
         ],
+        [
+            "numbered_block",
+            d?.numbered_blocks ?? 0,
+            "carry a numbered <project-memory> block, with the numbered note on its closing line",
+        ],
     ];
     for (const [capability, count, what] of marks) {
         if (!caps[capability] && count > 0) {
@@ -2519,6 +2553,12 @@ function buildMismatches(
     if (caps.block_closing_sentence && blocks > 0 && d?.closing_blocks === 0) {
         out.push(
             `none of ${blocks} agent requests with a <project-memory> block carries the closing sentence, which ${label} declares for every delivered block`,
+        );
+    }
+    const unnumbered = d?.unnumbered_blocks;
+    if (caps.numbered_block && unnumbered !== undefined && unnumbered > 0) {
+        out.push(
+            `${unnumbered} of ${blocks} agent requests with a <project-memory> block carry it unnumbered, which ${label} numbers in every Pi and OpenCode session`,
         );
     }
     const failed = o.statements?.failed_commands;

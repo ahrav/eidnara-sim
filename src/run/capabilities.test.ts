@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NUMBERED_NOTE_SENTENCE, PROJECT_MEMORY_NOTE } from "../evidence/stages";
 import { reviewerBlock } from "../hosts/arms";
 import { auditEidnara } from "../hosts/audit";
 import {
@@ -22,9 +23,16 @@ import {
     capabilitiesOf,
     capabilityGaps,
     DAEMON_VARIANTS,
+    NUMBERED_BLOCK_VARIANTS,
 } from "../hosts/profiles";
 import type { ConverseBody } from "../proxy/classify";
-import { bodyCachePoints, cachePointsOf, type RequestPart } from "../proxy/requests";
+import {
+    bodyCachePoints,
+    cachePointsOf,
+    type RequestPart,
+    RequestStore,
+    readRequestParts,
+} from "../proxy/requests";
 import {
     armMismatches,
     backgroundCachePointsOf,
@@ -37,6 +45,7 @@ import {
     logLength,
     noteRequest,
     observeArm,
+    observeDelivery,
     observeReviewer,
     openItemsOf,
     daemonCachePoints as placeFor,
@@ -2012,6 +2021,77 @@ test("evidence is read against the capabilities of the build the run bound", () 
             `3 agent requests render a statement dated as the replacement of an observation, which ${earlier.label} does not declare`,
         ]);
     }
+    // A numbered build numbers the block of every Pi and OpenCode session; an object-id build delivers it with ids.
+    const numbered = { ...current, label: "numbered", variants: NUMBERED_BLOCK_VARIANTS };
+    const counted = (numbered_blocks: number, unnumbered_blocks: number) => ({
+        ...marked(4, 2, 1),
+        numbered_blocks,
+        unnumbered_blocks,
+    });
+    const unnumbered = (n: number) =>
+        `${n} of 4 agent requests with a <project-memory> block carry it unnumbered, which numbered numbers in every Pi and OpenCode session`;
+    expect(armMismatches({ ...base, delivery: counted(4, 0) }, numbered)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(3, 1) }, numbered)).toEqual([unnumbered(1)]);
+    // A request with a block of each form counts in both counts.
+    expect(armMismatches({ ...base, delivery: counted(4, 1) }, numbered)).toEqual([unnumbered(1)]);
+    const stored = join(tmp(), "requests.jsonl");
+    const store = new RequestStore(stored);
+    const frame = (row: string, closing: string) =>
+        `<project-memory>\n<PROJECT_RULES>\n${row}: User stated: Use pnpm for installs.\n</PROJECT_RULES>\n${closing}\n</project-memory>`;
+    const numberedFrame = frame("1", `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`);
+    const idFrame = frame("mem_a", PROJECT_MEMORY_NOTE);
+    const observed = (user: string, quoted: string) => {
+        const body: ConverseBody = {
+            system: [{ text: "You are a coding agent." }],
+            messages: [
+                { role: "user", content: [{ text: `${user}\nRead notes.md.` }] },
+                {
+                    role: "assistant",
+                    content: [{ toolUse: { toolUseId: "t0", name: "read", input: {} } }],
+                },
+                {
+                    role: "user",
+                    content: [{ toolResult: { toolUseId: "t0", content: [{ text: quoted }] } }],
+                },
+            ],
+        };
+        const request = store.store(body);
+        return observeDelivery(
+            [{ seq: 1, component: "agent", session: "s-0", turn: "e-1", request }],
+            readRequestParts(stored),
+            [],
+            new Map(),
+        );
+    };
+    const quotedId = observed(numberedFrame, idFrame);
+    const quotedNumbered = observed(idFrame, numberedFrame);
+    const mixed = observed(`${numberedFrame}\n${idFrame}`, "notes");
+    expect(
+        [quotedId, quotedNumbered, mixed].map((d) => [
+            d.memory_blocks,
+            d.numbered_blocks,
+            d.unnumbered_blocks,
+        ]),
+    ).toEqual([
+        [1, 1, 0],
+        [1, 0, 1],
+        [1, 1, 1],
+    ]);
+    expect(armMismatches({ ...base, delivery: quotedId }, numbered)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: quotedNumbered }, current)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: mixed }, numbered)).toEqual([
+        "1 of 1 agent requests with a <project-memory> block carry it unnumbered, which numbered numbers in every Pi and OpenCode session",
+    ]);
+    expect(armMismatches({ ...base, delivery: mixed }, current)).toEqual([
+        `1 agent requests carry a numbered <project-memory> block, with the numbered note on its closing line, which ${current.label} does not declare`,
+    ]);
+    expect(armMismatches({ ...base, delivery: counted(0, 4) }, numbered)).toEqual([unnumbered(4)]);
+    // A delivery without an unnumbered_blocks field skips the unnumbered-block mismatch.
+    expect(armMismatches({ ...base, delivery: marked(4, 2, 1) }, numbered)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(0, 4) }, current)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(4, 1) }, current)).toEqual([
+        `4 agent requests carry a numbered <project-memory> block, with the numbered note on its closing line, which ${current.label} does not declare`,
+    ]);
     // The c8 renderer keeps a settled waiting line across segments, and renders no contest.
     expect(armMismatches({ ...reference, delivery: delivery(0, 1) }, c8)).toEqual([]);
     expect(armMismatches({ ...reference, delivery: delivery(2, 0) }, c8)).toEqual([

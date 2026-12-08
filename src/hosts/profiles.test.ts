@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { NUMBERED_NOTE_SENTENCE, PROJECT_MEMORY_NOTE } from "../evidence/stages";
 import { ARMS } from "../prereg/schema";
 import {
     ARM_PROFILES,
@@ -11,9 +12,12 @@ import {
     DAEMON_VARIANTS,
     deliveryOf,
     isArmName,
+    NUMBERED_BLOCK_VARIANTS,
     reviewsMemory,
     runsEidnara,
     sameTreatment,
+    VARIANT_TABLES,
+    type VariantRecord,
     W2_VARIANTS,
     W3_VARIANTS,
     W4_VARIANTS,
@@ -460,6 +464,74 @@ test("the w15 build adds the block-order judging to the wM table, with the liven
     for (const earlier of AUDITED_BUILDS.slice(1)) {
         for (const record of Object.values(earlier.variants)) {
             expect(record.block_order_judging).toBe(false);
+            expect(of(record)).toEqual([false]);
+        }
+    }
+});
+
+test("the numbered table is the w15 table with the numbered block, read again where a numbered build rewrote the block", () => {
+    const of = (r: VariantRecord) =>
+        r.probes.filter((p) => p.capability === "numbered_block").map((p) => p.present);
+    const patterns = (r: VariantRecord) => r.probes.map((p) => `${p.file} ${p.pattern}`);
+    const added = [
+        "crates/daemon/src/m0_compose.rs let project_memory = render_delivered_memory_block_with\\(selected_memories, row_handle\\)",
+        "crates/daemon/src/memory_render.rs Some\\(project_memory_note\\(handle\\)\\),",
+        'crates/daemon/src/memory_render.rs "\\{DELIVERED_OPEN\\}\\{\\}\\\\n\\{DELIVERED_CLOSE\\}",\\s*project_memory_note\\(handle\\)',
+        "crates/daemon/src/memory_render.rs pub\\(crate\\) fn line_carries_handle\\(category: &str\\) -> bool \\{\\s*category != NAMED_FILES_SECTION &&",
+        "crates/daemon/src/config.rs pub\\(crate\\) const NUMBERED_BLOCK: bool = true;",
+        "crates/daemon/src/lib.rs read_project_memory_with\\(\\s*&self\\.kernel,\\s*&binding\\.kernel_project,\\s*session_id,\\s*cfg\\.memory_budget_tokens,\\s*canonical_memory::session_row_handle\\(cfg\\.memory_numbered_block, &binding\\.harness\\)",
+        "crates/daemon/src/canonical_memory.rs Some\\(Harness::Pi \\| Harness::OpenCode\\) => true,",
+        "crates/daemon/src/canonical_memory.rs if numbered_block && searches_project_memory \\{\\s*RowHandle::Number",
+        "crates/daemon/src/memory_render.rs LineHandle::Number\\(number\\) => out\\.push_str\\(&number\\.to_string\\(\\)\\),",
+        "crates/daemon/src/memory_render.rs pub\\(crate\\) const NUMBERED_PROJECT_MEMORY_NOTE: &str = \"The lines above are a partial record of this project's sessions: they hold what was said or recorded there, and conventions kept in the repository's files stay in those files\\. The number that opens a line counts the entries of this block and is no memory id: `eidnara_search` on an entry's words returns the entries that match with their ids, and an id written inside a line names another memory, such as one that contests it\\.\";",
+    ];
+    for (const [variant, record] of Object.entries(DAEMON_VARIANTS)) {
+        const numbered = NUMBERED_BLOCK_VARIANTS[variant as keyof typeof NUMBERED_BLOCK_VARIANTS];
+        expect(capabilitiesOf(numbered)).toEqual({
+            ...capabilitiesOf(record),
+            numbered_block: true,
+        });
+        expect([numbered.sources, numbered.evidence]).toEqual([record.sources, record.evidence]);
+        expect(of(record)).toEqual([false]);
+        expect(of(numbered)).toEqual(Array(6).fill(true));
+        expect(patterns(record).filter((p) => !patterns(numbered).includes(p))).toEqual([
+            "crates/daemon/src/config.rs memory_numbered_block",
+            "crates/daemon/src/m0_compose.rs let project_memory = render_delivered_memory_block\\(selected_memories\\)",
+            "crates/daemon/src/memory_render.rs if memory\\.category != NAMED_FILES_SECTION",
+            'crates/daemon/src/memory_render.rs render_block\\(memories, "project-memory", Some\\(PROJECT_MEMORY_NOTE\\)\\)',
+            'crates/daemon/src/memory_render.rs format!\\("\\{DELIVERED_OPEN\\}\\{PROJECT_MEMORY_NOTE\\}\\\\n\\{DELIVERED_CLOSE\\}"\\)',
+        ]);
+        expect(patterns(numbered).filter((p) => !patterns(record).includes(p))).toEqual(added);
+        const covered = new Set<string>(numbered.probes.map((p) => p.capability));
+        expect([...covered].sort()).toEqual(Object.keys(capabilitiesOf(numbered)).sort());
+        for (const p of numbered.probes) expect(numbered.sources).toContain(p.file);
+        expect(numbered.notes?.numbered_block).toMatch(/^crates\/daemon\/src\//);
+        expect(numbered.notes?.block_closing_sentence).toContain("NUMBERED_PROJECT_MEMORY_NOTE");
+    }
+    const noteProbe = NUMBERED_BLOCK_VARIANTS["production-payload"].probes.find((p) =>
+        p.pattern.startsWith("pub\\(crate\\) const NUMBERED_PROJECT_MEMORY_NOTE"),
+    );
+    const rust = `pub(crate) const NUMBERED_PROJECT_MEMORY_NOTE: &str = "${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}";`;
+    expect(new RegExp(noteProbe?.pattern ?? "^$").test(rust)).toBe(true);
+    // The delivered block's read decides the probe; the summarizer's read takes the same handle (Eidnara `lib.rs`).
+    const libProbe = NUMBERED_BLOCK_VARIANTS["production-payload"].probes.find(
+        (p) => p.file === "crates/daemon/src/lib.rs" && p.capability === "numbered_block",
+    );
+    const read = (call: string, handle: string) =>
+        `canonical_memory::${call}(\n    &self.kernel,\n    &binding.kernel_project,\n    session_id,\n    cfg.memory_budget_tokens,\n    ${handle},\n)`;
+    const session =
+        "canonical_memory::session_row_handle(cfg.memory_numbered_block, &binding.harness)";
+    const lib = (delivered: string) =>
+        `${read("read_project_memory_with", delivered)}\n${read("read_project_facts", session)}`;
+    const libRead = new RegExp(libProbe?.pattern ?? "^$");
+    expect([libRead.test(lib(session)), libRead.test(lib("RowHandle::ObjectId"))]).toEqual([
+        true,
+        false,
+    ]);
+    expect(VARIANT_TABLES).toEqual({ DAEMON_VARIANTS, NUMBERED_BLOCK_VARIANTS });
+    for (const build of AUDITED_BUILDS.filter((b) => b.variants !== NUMBERED_BLOCK_VARIANTS)) {
+        for (const record of Object.values(build.variants)) {
+            expect(record.numbered_block).toBe(false);
             expect(of(record)).toEqual([false]);
         }
     }

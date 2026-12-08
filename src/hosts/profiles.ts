@@ -97,6 +97,13 @@ export interface DaemonCapabilities {
      */
     named_files: boolean;
     /**
+     * Whether a Pi or OpenCode session's delivered `<project-memory>` block opens each line that
+     * stands for a stored object with its number in the block (`<n>: `, counting from 1 in the
+     * block's order) in place of the object's id, and its closing line holds the closing sentence
+     * and one more sentence that says the number is no memory id.
+     */
+    numbered_block: boolean;
+    /**
      * Whether a user statement that replaced an earlier observation renders with the day it was
      * stated and the day the replaced value was recorded.
      */
@@ -469,6 +476,18 @@ const BEFORE_W9_PROBES = [
         false,
     ),
 ];
+/** The w9 build's composition of a session's block, whose source text differs on a numbered build. */
+const W9_BLOCK_COMPOSE = probe(
+    "block_closing_sentence",
+    "crates/daemon/src/m0_compose.rs",
+    "let project_memory = render_delivered_memory_block\\(selected_memories\\)",
+);
+/** The w9 build's line renderer, which gives a named file's line no id; a numbered build moves the rule. */
+const W9_NAMED_FILES_LINE = probe(
+    "named_files",
+    MEMORY_RENDER,
+    "if memory\\.category != NAMED_FILES_SECTION",
+);
 /** The w9 build's reading of the delivered block's frame, whose source text differs on `eval/wM`. */
 const W9_BLOCK_FRAME = probe(
     "block_closing_sentence",
@@ -494,11 +513,7 @@ const W9_PROBES = [
         "pub\\(crate\\) const PROJECT_MEMORY_NOTE: &str = \"The lines above are a partial record of this project's sessions: they hold what was said or recorded there, and conventions kept in the repository's files stay in those files\\.\"",
     ),
     W9_BLOCK_FRAME,
-    probe(
-        "block_closing_sentence",
-        "crates/daemon/src/m0_compose.rs",
-        "let project_memory = render_delivered_memory_block\\(selected_memories\\)",
-    ),
+    W9_BLOCK_COMPOSE,
     probe(
         "named_files",
         MEMORY_RENDER,
@@ -509,7 +524,7 @@ const W9_PROBES = [
         MEMORY_RENDER,
         "pub\\(crate\\) const SECTIONS_BEFORE_FACTS: &\\[&str\\] = &\\[NAMED_FILES_SECTION\\]",
     ),
-    probe("named_files", MEMORY_RENDER, "if memory\\.category != NAMED_FILES_SECTION"),
+    W9_NAMED_FILES_LINE,
     probe(
         "named_files",
         NAMED_FILES,
@@ -612,23 +627,27 @@ const WM_SOURCES = [SEARCH_EXECUTE, KERNEL_READ, KERNEL_SERVING, MEMORY_STORE];
 const BEFORE_WM_PROBES = [
     probe("search_tip_read_while_lagging", "crates/daemon/src/lib.rs", "claims_feed_search", false),
 ];
+/** The wM build's note of the delivered block, whose source text differs on a numbered build. */
+const WM_BLOCK_NOTE = probe(
+    "block_closing_sentence",
+    MEMORY_RENDER,
+    'render_block\\(memories, "project-memory", Some\\(PROJECT_MEMORY_NOTE\\)\\)',
+);
+/** The wM build's frame of the delivered block, whose source text differs on a numbered build. */
+const WM_BLOCK_FRAME = probe(
+    "block_closing_sentence",
+    MEMORY_RENDER,
+    'format!\\("\\{DELIVERED_OPEN\\}\\{PROJECT_MEMORY_NOTE\\}\\\\n\\{DELIVERED_CLOSE\\}"\\)',
+);
 /** The wM build's readings of the two w9 readings it rewrote and of its own two behaviours. */
 const WM_PROBES = [
-    probe(
-        "block_closing_sentence",
-        MEMORY_RENDER,
-        'render_block\\(memories, "project-memory", Some\\(PROJECT_MEMORY_NOTE\\)\\)',
-    ),
+    WM_BLOCK_NOTE,
     probe(
         "block_closing_sentence",
         MEMORY_RENDER,
         "block\\.push\\('\\\\n'\\);\\s*block\\.push_str\\(note\\);",
     ),
-    probe(
-        "block_closing_sentence",
-        MEMORY_RENDER,
-        'format!\\("\\{DELIVERED_OPEN\\}\\{PROJECT_MEMORY_NOTE\\}\\\\n\\{DELIVERED_CLOSE\\}"\\)',
-    ),
+    WM_BLOCK_FRAME,
     probe(
         "memory_review",
         REVIEW_CYCLE,
@@ -736,6 +755,9 @@ const W15_SOURCES = [
 const BEFORE_W15_PROBES = [
     probe("block_order_judging", "crates/daemon/src/lib.rs", "block_order", false),
 ];
+const BEFORE_NUMBERED_PROBES = [
+    probe("numbered_block", "crates/daemon/src/config.rs", "memory_numbered_block", false),
+];
 /** The judging run of the `eval/w15` build: its prompt, its call bounds, its session id, its log line, and the element of left-out rows. */
 const W15_PROBES = [
     probe(
@@ -807,6 +829,7 @@ const C8_PROBES = [
     ...BEFORE_W9_PROBES,
     ...BEFORE_WM_PROBES,
     ...BEFORE_W15_PROBES,
+    ...BEFORE_NUMBERED_PROBES,
 ];
 /** The w2 build's readings of the same behaviours. */
 const W2_PROBES = [
@@ -866,6 +889,7 @@ const W2_PROBES = [
     ...BEFORE_W9_PROBES,
     ...BEFORE_WM_PROBES,
     ...BEFORE_W15_PROBES,
+    ...BEFORE_NUMBERED_PROBES,
 ];
 const SHARED_BEHAVIOURS = {
     memory_injection: "switchable",
@@ -884,6 +908,7 @@ const SHARED_BEHAVIOURS = {
     search_tip_read_while_lagging: false,
     review_selection_by_delivery: false,
     block_order_judging: false,
+    numbered_block: false,
     background_cache_points: "system-and-message",
 } as const;
 const C8_BEHAVIOURS = {
@@ -1258,6 +1283,101 @@ export const DAEMON_VARIANTS = Object.fromEntries(
         ];
     }),
 ) as Record<DaemonVariant, VariantRecord>;
+
+const COMPOSE = "crates/daemon/src/m0_compose.rs";
+const CANONICAL = "crates/daemon/src/canonical_memory.rs";
+/**
+ * The `eval/w15` table's readings that a numbered build rewrote: the block's composition, note,
+ * frame and named-file lines, and the earlier builds' config reading of `numbered_block`.
+ */
+const READ_AGAIN_AT_NUMBERED: readonly SourceProbe[] = [
+    W9_BLOCK_COMPOSE,
+    W9_NAMED_FILES_LINE,
+    WM_BLOCK_NOTE,
+    WM_BLOCK_FRAME,
+    ...BEFORE_NUMBERED_PROBES,
+];
+/** A numbered build's readings of those four behaviours and of the numbered lines. */
+const NUMBERED_PROBES = [
+    probe(
+        "block_closing_sentence",
+        COMPOSE,
+        "let project_memory = render_delivered_memory_block_with\\(selected_memories, row_handle\\)",
+    ),
+    probe("block_closing_sentence", MEMORY_RENDER, "Some\\(project_memory_note\\(handle\\)\\),"),
+    probe(
+        "block_closing_sentence",
+        MEMORY_RENDER,
+        '"\\{DELIVERED_OPEN\\}\\{\\}\\\\n\\{DELIVERED_CLOSE\\}",\\s*project_memory_note\\(handle\\)',
+    ),
+    probe(
+        "named_files",
+        MEMORY_RENDER,
+        "pub\\(crate\\) fn line_carries_handle\\(category: &str\\) -> bool \\{\\s*category != NAMED_FILES_SECTION &&",
+    ),
+    probe(
+        "numbered_block",
+        "crates/daemon/src/config.rs",
+        "pub\\(crate\\) const NUMBERED_BLOCK: bool = true;",
+    ),
+    probe(
+        "numbered_block",
+        "crates/daemon/src/lib.rs",
+        "read_project_memory_with\\(\\s*&self\\.kernel,\\s*&binding\\.kernel_project,\\s*session_id,\\s*cfg\\.memory_budget_tokens,\\s*canonical_memory::session_row_handle\\(cfg\\.memory_numbered_block, &binding\\.harness\\)",
+    ),
+    probe("numbered_block", CANONICAL, "Some\\(Harness::Pi \\| Harness::OpenCode\\) => true,"),
+    probe(
+        "numbered_block",
+        CANONICAL,
+        "if numbered_block && searches_project_memory \\{\\s*RowHandle::Number",
+    ),
+    probe(
+        "numbered_block",
+        MEMORY_RENDER,
+        "LineHandle::Number\\(number\\) => out\\.push_str\\(&number\\.to_string\\(\\)\\),",
+    ),
+    probe(
+        "numbered_block",
+        MEMORY_RENDER,
+        "pub\\(crate\\) const NUMBERED_PROJECT_MEMORY_NOTE: &str = \"The lines above are a partial record of this project's sessions: they hold what was said or recorded there, and conventions kept in the repository's files stay in those files\\. The number that opens a line counts the entries of this block and is no memory id: `eidnara_search` on an entry's words returns the entries that match with their ids, and an id written inside a line names another memory, such as one that contests it\\.\";",
+    ),
+];
+const NUMBERED_NOTES: VariantRecord["notes"] = {
+    block_closing_sentence:
+        "crates/daemon/src/memory_render.rs render_delivered_memory_block_with renders the rows through render_block with project_memory_note(handle) as its note, which render_block writes on its own line before `</project-memory>`: PROJECT_MEMORY_NOTE under object ids, and under numbers NUMBERED_PROJECT_MEMORY_NOTE, which is PROJECT_MEMORY_NOTE and one more sentence; crates/daemon/src/m0_compose.rs composes the session's block through it with the session's row handle and charges that handle's frame (delivered_memory_frame_for) to the memory budget",
+    numbered_block:
+        "crates/daemon/src/config.rs sets memory_numbered_block from the build's constant NUMBERED_BLOCK (true; no tier sets it); crates/daemon/src/lib.rs project_memory_read reads each pass's block through canonical_memory::read_project_memory_with with the handle of canonical_memory::session_row_handle, and project_facts_read gives the summarizer's read_project_facts the same handle, which crates/daemon/src/canonical_memory.rs answers with RowHandle::Number for a Pi or OpenCode binding; crates/daemon/src/memory_render.rs then opens each line that carries a handle (every line but a `NAMED_FILES` and an `ALSO_IN_MEMORY` line, line_carries_handle) with `<n>: `, counting from 1 in the block's order, and closes the block with NUMBERED_PROJECT_MEMORY_NOTE",
+};
+
+/**
+ * What each daemon variant of a build with the numbered block provides: the `eval/w15` table,
+ * where a Pi or OpenCode session's `<project-memory>` block opens each line that stands for a
+ * stored object with its number in the block and closes with the numbered note. The table reads
+ * the block's composition, note, frame and named-file lines at their numbered source.
+ */
+export const NUMBERED_BLOCK_VARIANTS = Object.fromEntries(
+    Object.entries(DAEMON_VARIANTS).map(([variant, record]): [string, VariantRecord] => [
+        variant,
+        {
+            ...record,
+            numbered_block: true,
+            probes: [
+                ...record.probes.filter((p) => !READ_AGAIN_AT_NUMBERED.includes(p)),
+                ...NUMBERED_PROBES,
+            ],
+            notes: { ...record.notes, ...NUMBERED_NOTES },
+        },
+    ]),
+) as Record<DaemonVariant, VariantRecord>;
+
+/**
+ * The tables a build added at a campaign's start can register, by the name
+ * `scripts/audit-eidnara.ts` takes.
+ */
+export const VARIANT_TABLES: Readonly<Record<string, Record<DaemonVariant, VariantRecord>>> = {
+    DAEMON_VARIANTS,
+    NUMBERED_BLOCK_VARIANTS,
+};
 
 /**
  * One Eidnara build the capability tables were read from: the audited commit, the integration

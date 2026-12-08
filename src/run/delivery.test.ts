@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PROJECT_MEMORY_NOTE } from "../evidence/stages";
+import { NUMBERED_NOTE_SENTENCE, PROJECT_MEMORY_NOTE } from "../evidence/stages";
 import { armProfile, DAEMON_VARIANTS } from "../hosts/profiles";
 import { qualificationHash } from "../prereg/qualification";
 import type { ConverseBody } from "../proxy/classify";
@@ -254,6 +254,51 @@ describe("delivery check", () => {
         // The replacement mark is no contest: a block holding it alone counts no contested statement.
         const alone = observeDelivery([calls[1] as (typeof calls)[number]], parts(), [], order);
         expect([alone.replaced_blocks, alone.contested_blocks]).toEqual([1, 0]);
+        expect(seen.numbered_blocks).toBe(0);
+    });
+
+    test("a numbered block is counted by request, and its closing line counts as the closing sentence", () => {
+        const numbered = `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`;
+        const block = (lines: string[], closing: string) =>
+            `<project-memory>\n${lines.join("\n")}\n${closing}\n</project-memory>\nTask.`;
+        const calls = [
+            call("s-2", "e-1", block(["1: User stated: The retry limit is 45."], numbered)),
+            call(
+                "s-2",
+                "e-2",
+                block(["mem_a: User stated: The retry limit is 45."], PROJECT_MEMORY_NOTE),
+            ),
+            // The numbered note counts on the block's closing line alone.
+            call("s-2", "e-2", block([`mem_a: ${numbered}`], PROJECT_MEMORY_NOTE)),
+            // Two numbered blocks count one request; a block of each form counts in both counts.
+            call(
+                "s-2",
+                "e-2",
+                `${block(["1: User stated: x."], numbered)}\n${block(["1: User stated: y."], numbered)}`,
+            ),
+            call(
+                "s-2",
+                "e-2",
+                `${block(["1: User stated: x."], numbered)}\n${block(["mem_b: User stated: y."], PROJECT_MEMORY_NOTE)}`,
+            ),
+        ];
+        const seen = observeDelivery(calls, parts(), [], order);
+        expect([
+            seen.memory_blocks,
+            seen.closing_blocks,
+            seen.numbered_blocks,
+            seen.unnumbered_blocks,
+        ]).toEqual([5, 5, 3, 3]);
+        const alone = [...calls.slice(3), call("s-2", "e-3", "Task.")].map((c) =>
+            observeDelivery([c], parts(), [], order),
+        );
+        expect(alone.map((o) => [o.memory_blocks, o.numbered_blocks, o.unnumbered_blocks])).toEqual(
+            [
+                [1, 1, 0],
+                [1, 1, 1],
+                [0, 0, 0],
+            ],
+        );
     });
 
     test("a run with no owed note, or a note that reached no request of its turn, is invalid", () => {

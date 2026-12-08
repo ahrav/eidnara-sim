@@ -46,6 +46,8 @@ import {
     injectedBlocks,
     LAG_ERROR,
     NO_CONSUMER_NOTE,
+    NUMBERED_NOTE_SENTENCE,
+    numberedBlock,
     PROJECT_MEMORY_NOTE,
     type ProbeEvidence,
     partText,
@@ -1865,6 +1867,14 @@ describe("the statements of a <project-memory> block", () => {
     const bodyOf = (text: string) => injectedBlocks(text)[0]?.body as string;
     const facts = (...lines: string[]) => ["<CONFIG_VALUES>", ...lines, "</CONFIG_VALUES>"];
     const W9 = block([...NAMED_FILES, ...facts(DATED, REPLACED, CONTESTED), ...WORK]);
+    /** The w9 block as a numbered build renders it (Eidnara `memory_render.rs` `push_handled_line`). */
+    const NUMBERED = ((n) =>
+        W9.replace(/(?<=\n)mem_[a-e]: /g, () => `${++n}: `).replace(
+            PROJECT_MEMORY_NOTE,
+            `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`,
+        ))(0);
+    const DIGITS = bodyOf(block(facts("12: User stated: The port is 8080.")));
+    const QUOTED_NOTE = `<PROJECT_RULES>\n1: ${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}\n</PROJECT_RULES>\n`;
 
     /** The evidence of a probe whose turn carries `text` in its system prompt, on a memory arm. */
     const probed = (text: string, present: string[][], stale: string[] = []) => {
@@ -2045,6 +2055,171 @@ describe("the statements of a <project-memory> block", () => {
         const plain =
             'Read 09:30Z [2026-03-01T09:30Z]\nUser stated: x (stated 2026-03-01; contested 2026-03-02 by m: "y")';
         expect(statementContext(plain)).toBe(plain);
+    });
+
+    test("a numbered block's closing line reads as the closing sentence", () => {
+        expect(blockMarks(bodyOf(NUMBERED))).toEqual(blockMarks(bodyOf(W9)));
+        expect(blockMarks(bodyOf(NUMBERED)).closing).toBe(true);
+    });
+
+    test("a block is numbered when its closing line holds the numbered note", () => {
+        expect(NUMBERED.match(/(?<=\n)\d+: /g)).toEqual(["1: ", "2: ", "3: ", "4: "]);
+        expect([numberedBlock(bodyOf(NUMBERED)), numberedBlock(bodyOf(W9))]).toEqual([true, false]);
+        // The numbered note counts on the block's last line alone.
+        expect([numberedBlock(DIGITS), numberedBlock(QUOTED_NOTE)]).toEqual([false, false]);
+    });
+
+    test("a numbered block's statements read as its object-id twin's less the line numbers", () => {
+        const body = bodyOf(NUMBERED);
+        expect(statementText(body)).toBe(
+            statementText(bodyOf(W9)).replace(/(?<=\n)mem_[a-e]: /g, ""),
+        );
+        expect(statementText(body)).toContain(" by mem_d: ");
+        expect(statementText(body)).not.toContain("eidnara_search");
+        for (const literal of ["1", "2", "3", "4"]) {
+            expect([literal, carriesLiteral(body, literal)]).toEqual([literal, true]);
+            expect([literal, carriesLiteral(statementText(body), literal)]).toEqual([
+                literal,
+                false,
+            ]);
+        }
+        const p = probed(NUMBERED, [["45"], ["TAG_X"], ["500"], ["750"]], ["1", "2", "3", "4"]);
+        expect(delivery(p)).toMatchObject({ status: "ok", detail: { stale_in_context: [] } });
+        const read = statementContext(NUMBERED);
+        expect(statementContext(read)).toBe(read);
+        // Line numbers are read under the numbered note alone, which counts on the block's last line alone.
+        expect(statementText(DIGITS)).toContain("\n12: User stated: The port is 8080.\n");
+        expect(statementText(QUOTED_NOTE)).toBe(QUOTED_NOTE);
+    });
+
+    test("a numbered block's lines lose the number they open with and keep every other digit", () => {
+        const footer = `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`;
+        const body = `\n<CONFIG_VALUES>\n1: 12: ports 3000: web\n  7: worker\n2: The pool size is 500.\n</CONFIG_VALUES>\n${footer}\n`;
+        expect(statementText(body)).toBe(
+            "\n<CONFIG_VALUES>\n12: ports 3000: web\n  7: worker\nThe pool size is 500.\n</CONFIG_VALUES>\n",
+        );
+    });
+
+    test("each anchor of the closing line decides on its own, and a sentence after the note ends no block", () => {
+        const footer = `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`;
+        // The numbered note opens a line and another line ends the block; the note ends the block behind a prefix.
+        const midNote = `<PROJECT_RULES>\n${footer}\n</PROJECT_RULES>\n${PROJECT_MEMORY_NOTE}\n`;
+        const prefixedLast = `<PROJECT_RULES>\n1: x\n</PROJECT_RULES>\nx ${footer}\n`;
+        expect([numberedBlock(midNote), numberedBlock(prefixedLast)]).toEqual([false, false]);
+        const midPlain = `<PROJECT_RULES>\n${PROJECT_MEMORY_NOTE}\n</PROJECT_RULES>\nx\n`;
+        const prefixedPlain = `<PROJECT_RULES>\n1: x\n</PROJECT_RULES>\nx ${PROJECT_MEMORY_NOTE}\n`;
+        expect([blockMarks(midPlain).closing, blockMarks(prefixedPlain).closing]).toEqual([
+            false,
+            false,
+        ]);
+        for (const near of [
+            `\n<CONFIG_VALUES>\n1: x\n</CONFIG_VALUES>\n${PROJECT_MEMORY_NOTE} Another sentence.\n`,
+            `\n<CONFIG_VALUES>\n1: x\n</CONFIG_VALUES>\n${footer} Another sentence.\n`,
+        ]) {
+            expect([blockMarks(near).closing, numberedBlock(near)]).toEqual([false, false]);
+            expect(statementText(near)).toBe(near);
+        }
+    });
+
+    test("a summarizer's block loses its line numbers when they count from 1 in order", () => {
+        const rows = (lines: string) =>
+            `\n<PROJECT_RULES>\n${lines}\n</PROJECT_RULES>\n<ALSO_IN_MEMORY note="x">\nfurther statements of the user\n</ALSO_IN_MEMORY>\n`;
+        const numbered = rows("1: Use pnpm for installs.\n2: Name modules in snake_case.");
+        expect(statementText(numbered, "summarizer")).toBe(
+            rows("Use pnpm for installs.\nName modules in snake_case."),
+        );
+        expect(statementText(numbered)).toBe(numbered);
+        for (const kept of [
+            rows("mem_1: Use pnpm for installs."),
+            rows("2: Use pnpm for installs.\n1: Name modules in snake_case."),
+            rows("12: Use pnpm for installs."),
+        ]) {
+            expect(statementText(kept, "summarizer")).toBe(kept);
+        }
+    });
+
+    test("a tag quoted in a prompt's prose opens no block over the delivered one", () => {
+        const footer = `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`;
+        const delivered = `\n<CONFIG_VALUES>\n1: User stated: The retry limit is 45.\n</CONFIG_VALUES>\n${footer}\n`;
+        const text = [
+            "Project memory arrives in a `<project-memory>` block at the start of the first message.",
+            "<project-docs>",
+            "500: pool size",
+            "</project-docs>",
+            `<project-memory>${delivered}</project-memory>`,
+        ].join("\n");
+        expect(injectedBlocks(text).map((b) => b.body)).toEqual([delivered]);
+        const read = statementContext(text);
+        expect(read).toContain("\n500: pool size\n");
+        expect(read).toContain("\nUser stated: The retry limit is 45.\n");
+        const p = probed(text, [["500"], ["45"]], ["1"]);
+        expect(delivery(p)).toMatchObject({ status: "ok", detail: { stale_in_context: [] } });
+    });
+
+    test("the source window reads a summarizer's numbered block by its statements", () => {
+        const probe = SCENARIO.probes[0] as EvidenceScenario["probes"][number];
+        const scenario = {
+            ...SCENARIO,
+            probes: [
+                {
+                    ...probe,
+                    ground_truth: {
+                        expect: "apply",
+                        present: [["2"]],
+                        stale: [],
+                        sources: ["e-0"],
+                    },
+                },
+            ],
+        };
+        const read = {
+            session: "s-1",
+            turn: "e-2",
+            body: {
+                messages: [
+                    user("Read notes/n.md"),
+                    toolUse("t0", "bash", {}),
+                    toolResult("t0", "retries 2"),
+                ],
+            },
+        };
+        const summarized = (second: string) => ({
+            session: "s-1",
+            turn: "e-2",
+            component: "history_summarizer" as Component,
+            body: {
+                system: [{ text: "Summarize the session history." }],
+                messages: [
+                    user(
+                        `<project-memory>\n<PROJECT_RULES>\n1: Use pnpm for installs.\n</PROJECT_RULES>\n<NAMING>\n2: ${second}\n</NAMING>\n</project-memory>\n[1] user: hello`,
+                    ),
+                ],
+            },
+        });
+        const handle = build({
+            calls: [read, summarized("Name modules in snake_case."), searchTurn("nothing")],
+            scenario,
+        });
+        expect(stage(evidence(handle), "source")).toMatchObject({
+            status: "failed",
+            reason: "observed, and no capture or summarizer request carried the literal",
+        });
+        const stated = build({
+            calls: [read, summarized("Set the retry limit to 2."), searchTurn("nothing")],
+            scenario,
+        });
+        expect(stage(evidence(stated), "source")?.status).toBe("ok");
+        const shared = summarized("Name modules in snake_case.");
+        const copy = { session: "s-1", turn: "e-2", body: { messages: shared.body.messages } };
+        expect(
+            stage(
+                evidence(build({ calls: [copy, shared, searchTurn("nothing")], scenario })),
+                "source",
+            ),
+        ).toMatchObject({
+            status: "failed",
+            reason: "observed, and no capture or summarizer request carried the literal",
+        });
     });
 
     test("the source window reads a block by its statements too", () => {
