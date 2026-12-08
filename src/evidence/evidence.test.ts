@@ -1867,6 +1867,14 @@ describe("the statements of a <project-memory> block", () => {
     const bodyOf = (text: string) => injectedBlocks(text)[0]?.body as string;
     const facts = (...lines: string[]) => ["<CONFIG_VALUES>", ...lines, "</CONFIG_VALUES>"];
     const W9 = block([...NAMED_FILES, ...facts(DATED, REPLACED, CONTESTED), ...WORK]);
+    /** The w9 block as a numbered build renders it (Eidnara `memory_render.rs` `push_handled_line`). */
+    const NUMBERED = ((n) =>
+        W9.replace(/(?<=\n)mem_[a-e]: /g, () => `${++n}: `).replace(
+            PROJECT_MEMORY_NOTE,
+            `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`,
+        ))(0);
+    const DIGITS = bodyOf(block(facts("12: User stated: The port is 8080.")));
+    const QUOTED_NOTE = `<PROJECT_RULES>\n1: ${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}\n</PROJECT_RULES>\n`;
 
     /** The evidence of a probe whose turn carries `text` in its system prompt, on a memory arm. */
     const probed = (text: string, present: string[][], stale: string[] = []) => {
@@ -2049,18 +2057,20 @@ describe("the statements of a <project-memory> block", () => {
         expect(statementContext(plain)).toBe(plain);
     });
 
-    test("a numbered block reads as its object-id twin less the line handles", () => {
-        // A numbered build renders the w9 block with each handle line's number, counted from 1, in
-        // place of its id, and closes it with the numbered note (Eidnara `memory_render.rs`).
-        let n = 0;
-        const numbered = W9.replace(/(?<=\n)mem_[a-e]: /g, () => `${++n}: `).replace(
-            PROJECT_MEMORY_NOTE,
-            `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`,
-        );
-        const body = bodyOf(numbered);
-        expect(n).toBe(4);
-        expect(blockMarks(body)).toEqual(blockMarks(bodyOf(W9)));
-        expect([numberedBlock(body), numberedBlock(bodyOf(W9))]).toEqual([true, false]);
+    test("a numbered block's closing line reads as the closing sentence", () => {
+        expect(blockMarks(bodyOf(NUMBERED))).toEqual(blockMarks(bodyOf(W9)));
+        expect(blockMarks(bodyOf(NUMBERED)).closing).toBe(true);
+    });
+
+    test("a block is numbered when its closing line holds the numbered note", () => {
+        expect(NUMBERED.match(/(?<=\n)\d+: /g)).toEqual(["1: ", "2: ", "3: ", "4: "]);
+        expect([numberedBlock(bodyOf(NUMBERED)), numberedBlock(bodyOf(W9))]).toEqual([true, false]);
+        // The numbered note counts on the block's last line alone.
+        expect([numberedBlock(DIGITS), numberedBlock(QUOTED_NOTE)]).toEqual([false, false]);
+    });
+
+    test("a numbered block's statements read as its object-id twin's less the line numbers", () => {
+        const body = bodyOf(NUMBERED);
         expect(statementText(body)).toBe(
             statementText(bodyOf(W9)).replace(/(?<=\n)mem_[a-e]: /g, ""),
         );
@@ -2073,17 +2083,13 @@ describe("the statements of a <project-memory> block", () => {
                 false,
             ]);
         }
-        const p = probed(numbered, [["45"], ["TAG_X"], ["500"], ["750"]], ["1", "2", "3", "4"]);
+        const p = probed(NUMBERED, [["45"], ["TAG_X"], ["500"], ["750"]], ["1", "2", "3", "4"]);
         expect(delivery(p)).toMatchObject({ status: "ok", detail: { stale_in_context: [] } });
-        const read = statementContext(numbered);
+        const read = statementContext(NUMBERED);
         expect(statementContext(read)).toBe(read);
         // Line numbers are read under the numbered note alone, which counts on the block's last line alone.
-        const digits = bodyOf(block(facts("12: User stated: The port is 8080.")));
-        expect(numberedBlock(digits)).toBe(false);
-        expect(statementText(digits)).toContain("\n12: User stated: The port is 8080.\n");
-        const quoted = `<PROJECT_RULES>\n1: ${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}\n</PROJECT_RULES>\n`;
-        expect(numberedBlock(quoted)).toBe(false);
-        expect(statementText(quoted)).toBe(quoted);
+        expect(statementText(DIGITS)).toContain("\n12: User stated: The port is 8080.\n");
+        expect(statementText(QUOTED_NOTE)).toBe(QUOTED_NOTE);
     });
 
     test("the source window reads a block by its statements too", () => {
