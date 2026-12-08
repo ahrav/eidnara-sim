@@ -1018,13 +1018,15 @@ export interface DeliveryObservation {
     replaced_blocks?: number;
     /**
      * Agent requests whose `<project-memory>` block is numbered, with the numbered note on its
-     * closing line; absent on observations recorded before it was read.
+     * closing line, read from the system text and the user messages' text blocks; absent on
+     * observations recorded before it was read.
      */
     numbered_blocks?: number;
     /**
      * Agent requests that carry a `<project-memory>` block whose closing line holds no numbered
-     * note. A request with one block of each form counts here and in `numbered_blocks`. The field
-     * is absent on observations recorded before this count was read.
+     * note, read from the text `numbered_blocks` reads. A request with one block of each form
+     * counts here and in `numbered_blocks`. The field is absent on observations recorded before
+     * this count was read.
      */
     unnumbered_blocks?: number;
     /** The keyed open items in the requests' rendered history; absent on observations recorded before it was read. */
@@ -1191,8 +1193,12 @@ export function observeDelivery(
             if (marks.some((m) => m.closing)) marked.closing++;
             if (marks.some((m) => m.named_files)) marked.named_files++;
             if (marks.some((m) => m.replaced)) marked.replaced++;
-            if (memory.some((b) => numberedBlock(b.body))) marked.numbered++;
-            if (memory.some((b) => !numberedBlock(b.body))) marked.unnumbered++;
+            // The plugin writes its frame into system or user text; a frame inside a tool result is quoted content.
+            const framed = injectedBlocks(
+                [bodyText({ system: body.system }), ...userTexts(body)].join("\n"),
+            ).filter((b) => b.tag === "project-memory");
+            if (framed.some((b) => numberedBlock(b.body))) marked.numbered++;
+            if (framed.some((b) => !numberedBlock(b.body))) marked.unnumbered++;
         }
         const items = openItemsOf(given);
         openItems.blocks += items.blocks;

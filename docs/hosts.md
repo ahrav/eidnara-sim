@@ -1376,11 +1376,14 @@ complete evidence only when the two agree:
     (`numberedBlock` in `src/evidence/stages.ts`), and
     `delivery.unnumbered_blocks` the agent requests that carry a block
     whose closing line holds another text; a request with a block of each
-    form counts in both. A `numbered_blocks` count above zero is a
-    mismatch on a build without `numbered_block`. A build with it numbers
-    the block of every Pi and OpenCode session, so each request counted in
-    `unnumbered_blocks` is a mismatch; an observation recorded before
-    `unnumbered_blocks` was read leaves that rule unread.
+    form counts in both. Both counts read the system text and the user
+    messages' text blocks, where the plugin writes the block; a frame
+    inside a tool result reads as quoted content. A `numbered_blocks`
+    count above zero is a mismatch on a build without `numbered_block`. A
+    build with it numbers the block of every Pi and OpenCode session, so
+    each request counted in `unnumbered_blocks` is a mismatch; an
+    observation recorded before `unnumbered_blocks` was read leaves that
+    rule unread.
   - `statements.failed_commands` counts the committed failed-command
     records of the final store, live and retired: decisions of kind
     `TOOL_FAILURE` whose `object_registry` source id is `tool_failure` or
