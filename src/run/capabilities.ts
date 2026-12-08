@@ -11,7 +11,13 @@ import {
     readSync,
 } from "node:fs";
 import { join } from "node:path";
-import { blockMarks, bodyText, injectedBlocks, searchRoute } from "../evidence/stages";
+import {
+    blockMarks,
+    bodyText,
+    injectedBlocks,
+    numberedBlock,
+    searchRoute,
+} from "../evidence/stages";
 import { payloadManifest, processMemoryBlock, progressBlock, reviewerBlock } from "../hosts/arms";
 import type { BackgroundWaitRecord } from "../hosts/driver";
 import {
@@ -1010,6 +1016,11 @@ export interface DeliveryObservation {
      * of an observation, with both days; absent on observations recorded before it was read.
      */
     replaced_blocks?: number;
+    /**
+     * Agent requests whose `<project-memory>` block is numbered, with the numbered note on its
+     * closing line; absent on observations recorded before it was read.
+     */
+    numbered_blocks?: number;
     /** The keyed open items in the requests' rendered history; absent on observations recorded before it was read. */
     open_items?: OpenItemObservation;
 }
@@ -1123,12 +1134,13 @@ export function observeDelivery(
         closing_blocks: 0,
         named_file_blocks: 0,
         replaced_blocks: 0,
+        numbered_blocks: 0,
         open_items: { blocks: 0, waiting_blocks: 0, stale_waiting_blocks: 0, stale_requests: [] },
     };
     const openItems = out.open_items as OpenItemObservation;
     let contestedBlocks = 0;
     let workBlocks = 0;
-    const marked = { closing: 0, named_files: 0, replaced: 0 };
+    const marked = { closing: 0, named_files: 0, replaced: 0, numbered: 0 };
     const delivered = new Set<string>();
     const index = (event: string | null) => eventIndex.get(event ?? "") ?? -1;
     const backgrounds = [...new Set(notes.map((n) => n.background))];
@@ -1172,6 +1184,7 @@ export function observeDelivery(
             if (marks.some((m) => m.closing)) marked.closing++;
             if (marks.some((m) => m.named_files)) marked.named_files++;
             if (marks.some((m) => m.replaced)) marked.replaced++;
+            if (memory.some((b) => numberedBlock(b.body))) marked.numbered++;
         }
         const items = openItemsOf(given);
         openItems.blocks += items.blocks;
@@ -1218,6 +1231,7 @@ export function observeDelivery(
     out.closing_blocks = marked.closing;
     out.named_file_blocks = marked.named_files;
     out.replaced_blocks = marked.replaced;
+    out.numbered_blocks = marked.numbered;
     out.sessions = new Set(agentCalls.map((c) => c.session)).size;
     const owed = owingRequests(agentCalls, lastCapture, lastCall, statementSessions, projectOf);
     out.memory_due = owed.length > 0;
@@ -2509,6 +2523,11 @@ function buildMismatches(
             d?.replaced_blocks ?? 0,
             "render a statement dated as the replacement of an observation",
         ],
+        [
+            "numbered_block",
+            d?.numbered_blocks ?? 0,
+            "carry a numbered <project-memory> block, with the numbered note on its closing line",
+        ],
     ];
     for (const [capability, count, what] of marks) {
         if (!caps[capability] && count > 0) {
@@ -2519,6 +2538,12 @@ function buildMismatches(
     if (caps.block_closing_sentence && blocks > 0 && d?.closing_blocks === 0) {
         out.push(
             `none of ${blocks} agent requests with a <project-memory> block carries the closing sentence, which ${label} declares for every delivered block`,
+        );
+    }
+    const unnumbered = blocks - (d?.numbered_blocks ?? 0);
+    if (caps.numbered_block && unnumbered > 0) {
+        out.push(
+            `${unnumbered} of ${blocks} agent requests with a <project-memory> block carry it unnumbered, which ${label} numbers in every Pi and OpenCode session`,
         );
     }
     const failed = o.statements?.failed_commands;

@@ -46,6 +46,8 @@ import {
     injectedBlocks,
     LAG_ERROR,
     NO_CONSUMER_NOTE,
+    NUMBERED_NOTE_SENTENCE,
+    numberedBlock,
     PROJECT_MEMORY_NOTE,
     type ProbeEvidence,
     partText,
@@ -2045,6 +2047,43 @@ describe("the statements of a <project-memory> block", () => {
         const plain =
             'Read 09:30Z [2026-03-01T09:30Z]\nUser stated: x (stated 2026-03-01; contested 2026-03-02 by m: "y")';
         expect(statementContext(plain)).toBe(plain);
+    });
+
+    test("a numbered block reads as its object-id twin less the line handles", () => {
+        // A numbered build renders the w9 block with each handle line's number, counted from 1, in
+        // place of its id, and closes it with the numbered note (Eidnara `memory_render.rs`).
+        let n = 0;
+        const numbered = W9.replace(/(?<=\n)mem_[a-e]: /g, () => `${++n}: `).replace(
+            PROJECT_MEMORY_NOTE,
+            `${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}`,
+        );
+        const body = bodyOf(numbered);
+        expect(n).toBe(4);
+        expect(blockMarks(body)).toEqual(blockMarks(bodyOf(W9)));
+        expect([numberedBlock(body), numberedBlock(bodyOf(W9))]).toEqual([true, false]);
+        expect(statementText(body)).toBe(
+            statementText(bodyOf(W9)).replace(/(?<=\n)mem_[a-e]: /g, ""),
+        );
+        expect(statementText(body)).toContain(" by mem_d: ");
+        expect(statementText(body)).not.toContain("eidnara_search");
+        for (const literal of ["1", "2", "3", "4"]) {
+            expect([literal, carriesLiteral(body, literal)]).toEqual([literal, true]);
+            expect([literal, carriesLiteral(statementText(body), literal)]).toEqual([
+                literal,
+                false,
+            ]);
+        }
+        const p = probed(numbered, [["45"], ["TAG_X"], ["500"], ["750"]], ["1", "2", "3", "4"]);
+        expect(delivery(p)).toMatchObject({ status: "ok", detail: { stale_in_context: [] } });
+        const read = statementContext(numbered);
+        expect(statementContext(read)).toBe(read);
+        // Line numbers are read under the numbered note alone, which counts on the block's last line alone.
+        const digits = bodyOf(block(facts("12: User stated: The port is 8080.")));
+        expect(numberedBlock(digits)).toBe(false);
+        expect(statementText(digits)).toContain("\n12: User stated: The port is 8080.\n");
+        const quoted = `<PROJECT_RULES>\n1: ${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}\n</PROJECT_RULES>\n`;
+        expect(numberedBlock(quoted)).toBe(false);
+        expect(statementText(quoted)).toBe(quoted);
     });
 
     test("the source window reads a block by its statements too", () => {

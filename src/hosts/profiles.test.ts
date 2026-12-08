@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { NUMBERED_NOTE_SENTENCE, PROJECT_MEMORY_NOTE } from "../evidence/stages";
 import { ARMS } from "../prereg/schema";
 import {
     ARM_PROFILES,
@@ -11,9 +12,12 @@ import {
     DAEMON_VARIANTS,
     deliveryOf,
     isArmName,
+    NUMBERED_BLOCK_VARIANTS,
     reviewsMemory,
     runsEidnara,
     sameTreatment,
+    VARIANT_TABLES,
+    type VariantRecord,
     W2_VARIANTS,
     W3_VARIANTS,
     W4_VARIANTS,
@@ -460,6 +464,46 @@ test("the w15 build adds the block-order judging to the wM table, with the liven
     for (const earlier of AUDITED_BUILDS.slice(1)) {
         for (const record of Object.values(earlier.variants)) {
             expect(record.block_order_judging).toBe(false);
+            expect(of(record)).toEqual([false]);
+        }
+    }
+});
+
+test("the numbered table is the w15 table with the numbered block, read again where a numbered build rewrote the block", () => {
+    const of = (r: VariantRecord) =>
+        r.probes.filter((p) => p.capability === "numbered_block").map((p) => p.present);
+    const patterns = (r: VariantRecord) => r.probes.map((p) => `${p.file} ${p.pattern}`);
+    for (const [variant, record] of Object.entries(DAEMON_VARIANTS)) {
+        const numbered = NUMBERED_BLOCK_VARIANTS[variant as keyof typeof NUMBERED_BLOCK_VARIANTS];
+        expect(capabilitiesOf(numbered)).toEqual({
+            ...capabilitiesOf(record),
+            numbered_block: true,
+        });
+        expect([numbered.sources, numbered.evidence]).toEqual([record.sources, record.evidence]);
+        expect(of(record)).toEqual([false]);
+        expect(of(numbered)).toEqual(Array(6).fill(true));
+        expect(patterns(record).filter((p) => !patterns(numbered).includes(p))).toEqual([
+            "crates/daemon/src/config.rs memory_numbered_block",
+            "crates/daemon/src/m0_compose.rs let project_memory = render_delivered_memory_block\\(selected_memories\\)",
+            "crates/daemon/src/memory_render.rs if memory\\.category != NAMED_FILES_SECTION",
+            'crates/daemon/src/memory_render.rs render_block\\(memories, "project-memory", Some\\(PROJECT_MEMORY_NOTE\\)\\)',
+            'crates/daemon/src/memory_render.rs format!\\("\\{DELIVERED_OPEN\\}\\{PROJECT_MEMORY_NOTE\\}\\\\n\\{DELIVERED_CLOSE\\}"\\)',
+        ]);
+        const covered = new Set<string>(numbered.probes.map((p) => p.capability));
+        expect([...covered].sort()).toEqual(Object.keys(capabilitiesOf(numbered)).sort());
+        for (const p of numbered.probes) expect(numbered.sources).toContain(p.file);
+        expect(numbered.notes?.numbered_block).toMatch(/^crates\/daemon\/src\//);
+        expect(numbered.notes?.block_closing_sentence).toContain("NUMBERED_PROJECT_MEMORY_NOTE");
+    }
+    const noteProbe = NUMBERED_BLOCK_VARIANTS["production-payload"].probes.find((p) =>
+        p.pattern.startsWith("pub\\(crate\\) const NUMBERED_PROJECT_MEMORY_NOTE"),
+    );
+    const rust = `pub(crate) const NUMBERED_PROJECT_MEMORY_NOTE: &str = "${PROJECT_MEMORY_NOTE} ${NUMBERED_NOTE_SENTENCE}";`;
+    expect(new RegExp(noteProbe?.pattern ?? "^$").test(rust)).toBe(true);
+    expect(VARIANT_TABLES).toEqual({ DAEMON_VARIANTS, NUMBERED_BLOCK_VARIANTS });
+    for (const build of AUDITED_BUILDS.filter((b) => b.variants !== NUMBERED_BLOCK_VARIANTS)) {
+        for (const record of Object.values(build.variants)) {
+            expect(record.numbered_block).toBe(false);
             expect(of(record)).toEqual([false]);
         }
     }

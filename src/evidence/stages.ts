@@ -270,12 +270,32 @@ const escaped = (lit: string) => lit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export const PROJECT_MEMORY_NOTE =
     "The lines above are a partial record of this project's sessions: they hold what was said or recorded there, and conventions kept in the repository's files stay in those files.";
 
+/**
+ * The sentence a numbered `<project-memory>` block's closing line holds after
+ * `PROJECT_MEMORY_NOTE` and one space (Eidnara `memory_render.rs` `NUMBERED_PROJECT_MEMORY_NOTE`).
+ * A numbered block opens each line that stands for a stored object with `<n>: `, its number in the
+ * block, where an unnumbered block writes the object's id.
+ */
+export const NUMBERED_NOTE_SENTENCE =
+    "The number that opens a line counts the entries of this block and is no memory id: `eidnara_search` on an entry's words returns the entries that match with their ids, and an id written inside a line names another memory, such as one that contests it.";
+
 /** A day as a mark writes it (Eidnara `canonical_memory.rs` `utc_day`). */
 const MARK_DAY = "(?:\\d{4}-\\d{2}-\\d{2}|unknown date)";
 /** The element that lists named files, whole: its rows are paths with use counts and times (Eidnara `named_files.rs` `delivered`). */
 const NAMED_FILES_ELEMENT = /<NAMED_FILES(?=[\s>])[^>]*>[\s\S]*?<\/NAMED_FILES>\n?/g;
-/** The closing sentence as the block's last line. */
-const CLOSING_LINE = new RegExp(`(?<=^|\\n)${escaped(PROJECT_MEMORY_NOTE)}\\s*$`);
+/** The closing sentence as the block's last line, alone or followed by the numbered block's sentence. */
+const CLOSING_LINE = new RegExp(
+    `(?<=^|\\n)${escaped(PROJECT_MEMORY_NOTE)}(?: ${escaped(NUMBERED_NOTE_SENTENCE)})?\\s*$`,
+);
+const NUMBERED_CLOSING_LINE = new RegExp(
+    `(?<=^|\\n)${escaped(PROJECT_MEMORY_NOTE)} ${escaped(NUMBERED_NOTE_SENTENCE)}\\s*$`,
+);
+/**
+ * The number a numbered block's line opens with (Eidnara `memory_render.rs` `push_handled_line`).
+ * A statement's continuation lines open with two spaces, so a line that opens with digits and
+ * `: ` is a numbered line.
+ */
+const LINE_NUMBER = /(?<=^|\n)\d+: /g;
 /** The clause a statement that replaced an observation ends with (Eidnara `canonical_memory.rs` `replaced_line`). */
 const REPLACED_CLAUSE = new RegExp(
     ` \\(stated ${MARK_DAY}; it replaces a value recorded ${MARK_DAY} that the user had not stated\\)`,
@@ -302,16 +322,22 @@ export function blockMarks(body: string): {
     };
 }
 
+/** Whether a `<project-memory>` body is a numbered block: its closing line holds the numbered note. */
+export function numberedBlock(body: string): boolean {
+    return NUMBERED_CLOSING_LINE.test(body);
+}
+
 /**
  * The statements of a `<project-memory>` body: the body without the parts that hold no statement.
- * The `<NAMED_FILES>` element and the closing sentence go whole. A replacement mark goes whole, so
+ * The `<NAMED_FILES>` element and the closing line go whole. In a numbered block each line loses
+ * the number it opens with, which counts lines and names no value. A replacement mark goes whole, so
  * its line reads as the live statement it is. A contested mark keeps the contesting memory's id
  * and its excerpt and loses its two days, and a line loses the recorded minute it ends with. Each
  * of those is a day or a minute, whose digits a literal reader would take for a value. A body
  * that holds none of these parts comes back as it is.
  */
 export function statementText(body: string): string {
-    return body
+    return (numberedBlock(body) ? body.replace(LINE_NUMBER, "") : body)
         .replace(NAMED_FILES_ELEMENT, "")
         .replace(CLOSING_LINE, "")
         .replace(REPLACED_CLAUSE, "")

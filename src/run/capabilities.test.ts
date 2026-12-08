@@ -22,6 +22,7 @@ import {
     capabilitiesOf,
     capabilityGaps,
     DAEMON_VARIANTS,
+    NUMBERED_BLOCK_VARIANTS,
 } from "../hosts/profiles";
 import type { ConverseBody } from "../proxy/classify";
 import { bodyCachePoints, cachePointsOf, type RequestPart } from "../proxy/requests";
@@ -2012,6 +2013,17 @@ test("evidence is read against the capabilities of the build the run bound", () 
             `3 agent requests render a statement dated as the replacement of an observation, which ${earlier.label} does not declare`,
         ]);
     }
+    // A numbered build numbers the block of every Pi and OpenCode session; an object-id build delivers it with ids.
+    const numbered = { ...current, label: "numbered", variants: NUMBERED_BLOCK_VARIANTS };
+    const counted = (numbered_blocks: number) => ({ ...marked(4, 2, 1), numbered_blocks });
+    expect(armMismatches({ ...base, delivery: counted(4) }, numbered)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(3) }, numbered)).toEqual([
+        "1 of 4 agent requests with a <project-memory> block carry it unnumbered, which numbered numbers in every Pi and OpenCode session",
+    ]);
+    expect(armMismatches({ ...base, delivery: counted(0) }, current)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(4) }, current)).toEqual([
+        `4 agent requests carry a numbered <project-memory> block, with the numbered note on its closing line, which ${current.label} does not declare`,
+    ]);
     // The c8 renderer keeps a settled waiting line across segments, and renders no contest.
     expect(armMismatches({ ...reference, delivery: delivery(0, 1) }, c8)).toEqual([]);
     expect(armMismatches({ ...reference, delivery: delivery(2, 0) }, c8)).toEqual([
