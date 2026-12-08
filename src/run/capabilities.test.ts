@@ -2015,13 +2015,22 @@ test("evidence is read against the capabilities of the build the run bound", () 
     }
     // A numbered build numbers the block of every Pi and OpenCode session; an object-id build delivers it with ids.
     const numbered = { ...current, label: "numbered", variants: NUMBERED_BLOCK_VARIANTS };
-    const counted = (numbered_blocks: number) => ({ ...marked(4, 2, 1), numbered_blocks });
-    expect(armMismatches({ ...base, delivery: counted(4) }, numbered)).toEqual([]);
-    expect(armMismatches({ ...base, delivery: counted(3) }, numbered)).toEqual([
-        "1 of 4 agent requests with a <project-memory> block carry it unnumbered, which numbered numbers in every Pi and OpenCode session",
-    ]);
-    expect(armMismatches({ ...base, delivery: counted(0) }, current)).toEqual([]);
-    expect(armMismatches({ ...base, delivery: counted(4) }, current)).toEqual([
+    const counted = (numbered_blocks: number, unnumbered_blocks: number) => ({
+        ...marked(4, 2, 1),
+        numbered_blocks,
+        unnumbered_blocks,
+    });
+    const unnumbered = (n: number) =>
+        `${n} of 4 agent requests with a <project-memory> block carry it unnumbered, which numbered numbers in every Pi and OpenCode session`;
+    expect(armMismatches({ ...base, delivery: counted(4, 0) }, numbered)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(3, 1) }, numbered)).toEqual([unnumbered(1)]);
+    // A request with a block of each form counts in both counts.
+    expect(armMismatches({ ...base, delivery: counted(4, 1) }, numbered)).toEqual([unnumbered(1)]);
+    expect(armMismatches({ ...base, delivery: counted(0, 4) }, numbered)).toEqual([unnumbered(4)]);
+    // A delivery without an unnumbered_blocks field skips the unnumbered-block mismatch.
+    expect(armMismatches({ ...base, delivery: marked(4, 2, 1) }, numbered)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(0, 4) }, current)).toEqual([]);
+    expect(armMismatches({ ...base, delivery: counted(4, 1) }, current)).toEqual([
         `4 agent requests carry a numbered <project-memory> block, with the numbered note on its closing line, which ${current.label} does not declare`,
     ]);
     // The c8 renderer keeps a settled waiting line across segments, and renders no contest.

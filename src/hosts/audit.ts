@@ -109,8 +109,13 @@ export function auditEidnara(
 const shellQuote = (s: string) =>
     /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`;
 
-/** `build` labels the registered build the report audits against; absent, the current one. */
-export function renderAudit(r: AuditReport, build?: string): string {
+/**
+ * `build` labels the registered build the report audits against; absent, the current one. `table`
+ * names the variant table the probes came from when it is another table than that build's own:
+ * the remedy then registers the candidate under its own label with `table` and leaves the
+ * build's entry as it stands.
+ */
+export function renderAudit(r: AuditReport, build?: string, table?: string): string {
     const entry =
         build === undefined
             ? "AUDITED_EIDNARA (the first entry of AUDITED_BUILDS)"
@@ -138,12 +143,16 @@ export function renderAudit(r: AuditReport, build?: string): string {
         );
     } else if (r.verdict === "reread") {
         lines.push(
-            `Every probe holds. Read the changes, then set the commit of ${entry} in src/hosts/profiles.ts to the candidate:`,
+            table === undefined
+                ? `Every probe holds. Read the changes, then set the commit of ${entry} in src/hosts/profiles.ts to the candidate:`
+                : `Every probe holds. Read the changes, then register the candidate in src/hosts/profiles.ts as a new entry of AUDITED_BUILDS, under its own label with variants ${table}:`,
             `  ${["git", "--no-replace-objects", "-C", r.checkout, "diff", r.audited, r.candidate, "--", ...files].map(shellQuote).join(" ")}`,
         );
     } else {
         lines.push(
-            `A probe fails: revise the variants of ${entry} in src/hosts/profiles.ts before the pin moves.`,
+            table === undefined
+                ? `A probe fails: revise the variants of ${entry} in src/hosts/profiles.ts before the pin moves.`
+                : `A probe fails: revise ${table} in src/hosts/profiles.ts before a candidate registers with it.`,
         );
     }
     return lines.join("\n");

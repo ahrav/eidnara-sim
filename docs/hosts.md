@@ -962,7 +962,21 @@ At `7f06f66a8` the verdict against `eval/w15` with this table is
 `statementText` reads a block whose closing line holds the numbered note
 without each line's opening number and without the closing line, so a
 numbered block's statements read as the object-id block's less the ids;
-`blockMarks` counts that closing line as the closing sentence.
+`blockMarks` counts that closing line as the closing sentence. A
+`history_summarizer` request's `<project-memory>` block on a numbered
+build numbers its lines the same way and ends with no note
+(`render_history_summarizer_memory_block_with` in
+`history_summarizer_prompt.rs`): the source stage reads such a block
+without its line numbers when they count 1, 2, 3, ... in block order.
+A block's body ends before a line that opens with its own tag, where the
+renderer starts a block, so a `<project-memory>` tag quoted earlier in a
+prompt's prose opens no block over the delivered one.
+
+The audit's remedy for a fourth argument other than the build's own table
+registers the candidate under its own label with that table: on
+`reread` it prints the changed sources' diff and asks for a new
+`AUDITED_BUILDS` entry with the table as its variants, and on `broken`
+it names the table to revise.
 
 ## Prompt caching
 
@@ -1357,12 +1371,16 @@ complete evidence only when the two agree:
     named file and no replacement, since the element needs a file an
     earlier session used and the mark a statement that replaced an
     observation.
-  - `delivery.numbered_blocks` counts the agent requests whose
-    `<project-memory>` block's closing line holds the numbered note
-    (`numberedBlock` in `src/evidence/stages.ts`). Above zero is a
+  - `delivery.numbered_blocks` counts the agent requests that carry a
+    `<project-memory>` block whose closing line holds the numbered note
+    (`numberedBlock` in `src/evidence/stages.ts`), and
+    `delivery.unnumbered_blocks` the agent requests that carry a block
+    whose closing line holds another text; a request with a block of each
+    form counts in both. A `numbered_blocks` count above zero is a
     mismatch on a build without `numbered_block`. A build with it numbers
-    the block of every Pi and OpenCode session, so each request whose block
-    reads unnumbered is a mismatch.
+    the block of every Pi and OpenCode session, so each request counted in
+    `unnumbered_blocks` is a mismatch; an observation recorded before
+    `unnumbered_blocks` was read leaves that rule unread.
   - `statements.failed_commands` counts the committed failed-command
     records of the final store, live and retired: decisions of kind
     `TOOL_FAILURE` whose `object_registry` source id is `tool_failure` or

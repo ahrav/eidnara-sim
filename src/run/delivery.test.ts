@@ -270,9 +270,25 @@ describe("delivery check", () => {
             ),
             // The numbered note counts on the block's closing line alone.
             call("s-2", "e-2", block([`mem_a: ${numbered}`], PROJECT_MEMORY_NOTE)),
+            // Two numbered blocks count one request; a block of each form counts in both counts.
+            call(
+                "s-2",
+                "e-2",
+                `${block(["1: User stated: x."], numbered)}\n${block(["1: User stated: y."], numbered)}`,
+            ),
+            call(
+                "s-2",
+                "e-2",
+                `${block(["1: User stated: x."], numbered)}\n${block(["mem_b: User stated: y."], PROJECT_MEMORY_NOTE)}`,
+            ),
         ];
         const seen = observeDelivery(calls, parts(), [], order);
-        expect([seen.memory_blocks, seen.closing_blocks, seen.numbered_blocks]).toEqual([3, 3, 1]);
+        expect([
+            seen.memory_blocks,
+            seen.closing_blocks,
+            seen.numbered_blocks,
+            seen.unnumbered_blocks,
+        ]).toEqual([5, 5, 3, 3]);
     });
 
     test("a run with no owed note, or a note that reached no request of its turn, is invalid", () => {

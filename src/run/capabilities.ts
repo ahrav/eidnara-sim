@@ -1021,6 +1021,12 @@ export interface DeliveryObservation {
      * closing line; absent on observations recorded before it was read.
      */
     numbered_blocks?: number;
+    /**
+     * Agent requests that carry a `<project-memory>` block whose closing line holds no numbered
+     * note. A request with one block of each form counts here and in `numbered_blocks`. The field
+     * is absent on observations recorded before this count was read.
+     */
+    unnumbered_blocks?: number;
     /** The keyed open items in the requests' rendered history; absent on observations recorded before it was read. */
     open_items?: OpenItemObservation;
 }
@@ -1135,12 +1141,13 @@ export function observeDelivery(
         named_file_blocks: 0,
         replaced_blocks: 0,
         numbered_blocks: 0,
+        unnumbered_blocks: 0,
         open_items: { blocks: 0, waiting_blocks: 0, stale_waiting_blocks: 0, stale_requests: [] },
     };
     const openItems = out.open_items as OpenItemObservation;
     let contestedBlocks = 0;
     let workBlocks = 0;
-    const marked = { closing: 0, named_files: 0, replaced: 0, numbered: 0 };
+    const marked = { closing: 0, named_files: 0, replaced: 0, numbered: 0, unnumbered: 0 };
     const delivered = new Set<string>();
     const index = (event: string | null) => eventIndex.get(event ?? "") ?? -1;
     const backgrounds = [...new Set(notes.map((n) => n.background))];
@@ -1185,6 +1192,7 @@ export function observeDelivery(
             if (marks.some((m) => m.named_files)) marked.named_files++;
             if (marks.some((m) => m.replaced)) marked.replaced++;
             if (memory.some((b) => numberedBlock(b.body))) marked.numbered++;
+            if (memory.some((b) => !numberedBlock(b.body))) marked.unnumbered++;
         }
         const items = openItemsOf(given);
         openItems.blocks += items.blocks;
@@ -1232,6 +1240,7 @@ export function observeDelivery(
     out.named_file_blocks = marked.named_files;
     out.replaced_blocks = marked.replaced;
     out.numbered_blocks = marked.numbered;
+    out.unnumbered_blocks = marked.unnumbered;
     out.sessions = new Set(agentCalls.map((c) => c.session)).size;
     const owed = owingRequests(agentCalls, lastCapture, lastCall, statementSessions, projectOf);
     out.memory_due = owed.length > 0;
@@ -2540,8 +2549,8 @@ function buildMismatches(
             `none of ${blocks} agent requests with a <project-memory> block carries the closing sentence, which ${label} declares for every delivered block`,
         );
     }
-    const unnumbered = blocks - (d?.numbered_blocks ?? 0);
-    if (caps.numbered_block && unnumbered > 0) {
+    const unnumbered = d?.unnumbered_blocks;
+    if (caps.numbered_block && unnumbered !== undefined && unnumbered > 0) {
         out.push(
             `${unnumbered} of ${blocks} agent requests with a <project-memory> block carry it unnumbered, which ${label} numbers in every Pi and OpenCode session`,
         );

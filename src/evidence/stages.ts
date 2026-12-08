@@ -253,8 +253,13 @@ export function searchRoute(text: string, isError: boolean): SearchReading {
     return { route: "fused", ...(note ? { tip_note: note } : {}) };
 }
 
+/**
+ * A block's body stops before a line that opens with the block's own tag: the renderer writes a
+ * delivered opening tag on a line of its own, so a tag quoted earlier in prose opens no span over
+ * the delivered block.
+ */
 const INJECTED =
-    /<(project-memory|memory-updates|project-note|eidnara-search-auto|eidnara-search-hint)\b[^>]*>([\s\S]*?)<\/\1>/g;
+    /<(project-memory|memory-updates|project-note|eidnara-search-auto|eidnara-search-hint)\b[^>]*>((?:(?!\n<\1\b)[\s\S])*?)<\/\1>/g;
 
 /** The blocks the Eidnara plugin writes into a request: recalled memory, notes, and auto-search results. */
 export function injectedBlocks(text: string): Array<{ tag: string; body: string }> {
@@ -328,16 +333,36 @@ export function numberedBlock(body: string): boolean {
 }
 
 /**
+ * Whether a body's line numbers count 1, 2, 3, ... in block order. A history-summarizer prompt's
+ * numbered block numbers its handled lines this way and ends with no note (Eidnara
+ * `history_summarizer_prompt.rs` `render_history_summarizer_memory_block_with`); its
+ * `ALSO_IN_MEMORY` lines carry no number and leave the count as it stands.
+ */
+function countsLines(body: string): boolean {
+    const numbers = body.match(LINE_NUMBER) ?? [];
+    return numbers.length > 0 && numbers.every((n, i) => n === `${i + 1}: `);
+}
+
+/**
+ * The request a `<project-memory>` block was read from: an agent request's delivered block, or
+ * the block of a `history_summarizer` request.
+ */
+export type BlockSource = "delivered" | "summarizer";
+
+/**
  * The statements of a `<project-memory>` body: the body without the parts that hold no statement.
  * The `<NAMED_FILES>` element and the closing line go whole. In a numbered block each line loses
- * the number it opens with, which counts lines and names no value. A replacement mark goes whole, so
+ * the number it opens with, which counts lines and names no value: a delivered block is numbered
+ * when its closing line holds the numbered note, and a summarizer's block when its line numbers
+ * count from 1 in order. A replacement mark goes whole, so
  * its line reads as the live statement it is. A contested mark keeps the contesting memory's id
  * and its excerpt and loses its two days, and a line loses the recorded minute it ends with. Each
  * of those is a day or a minute, whose digits a literal reader would take for a value. A body
  * that holds none of these parts comes back as it is.
  */
-export function statementText(body: string): string {
-    return (numberedBlock(body) ? body.replace(LINE_NUMBER, "") : body)
+export function statementText(body: string, source: BlockSource = "delivered"): string {
+    const numbered = numberedBlock(body) || (source === "summarizer" && countsLines(body));
+    return (numbered ? body.replace(LINE_NUMBER, "") : body)
         .replace(NAMED_FILES_ELEMENT, "")
         .replace(CLOSING_LINE, "")
         .replace(REPLACED_CLAUSE, "")
@@ -345,18 +370,20 @@ export function statementText(body: string): string {
         .replace(RECORDED_MINUTE, "");
 }
 
-const MEMORY_BLOCK = /(<project-memory\b[^>]*>)([\s\S]*?)(<\/project-memory>)/g;
+/** A `<project-memory>` block, its body bounded as `INJECTED` bounds one. */
+const MEMORY_BLOCK =
+    /(<project-memory\b[^>]*>)((?:(?!\n<project-memory\b)[\s\S])*?)(<\/project-memory>)/g;
 
 /**
  * `text` with each `<project-memory>` block read through `statementText`: what the literal
  * readers of a request search. Every other part of the text stands.
  */
-export function statementContext(text: string): string {
+export function statementContext(text: string, source: BlockSource = "delivered"): string {
     if (!text.includes("<project-memory")) return text;
     return text.replace(
         MEMORY_BLOCK,
         (_whole, open: string, body: string, close: string) =>
-            `${open}${statementText(body)}${close}`,
+            `${open}${statementText(body, source)}${close}`,
     );
 }
 
@@ -435,20 +462,22 @@ class PartTexts {
     private readonly texts = new Map<string, string>();
     private chars = 0;
 
-    get(id: string, part: () => RequestPart | undefined): string | null {
-        const hit = this.texts.get(id);
+    /** The delivered and the summarizer reading of one part can differ in its line numbers, so each has its own key. */
+    get(id: string, part: () => RequestPart | undefined, source: BlockSource): string | null {
+        const key = `${source} ${id}`;
+        const hit = this.texts.get(key);
         if (hit !== undefined) {
-            this.texts.delete(id);
-            this.texts.set(id, hit);
+            this.texts.delete(key);
+            this.texts.set(key, hit);
             return hit;
         }
         const found = part();
         if (!found) return null;
-        const text = statementContext(partText(found));
-        this.texts.set(id, text);
+        const text = statementContext(partText(found), source);
+        this.texts.set(key, text);
         this.chars += text.length;
         for (const [old, t] of this.texts) {
-            if (this.chars <= PART_TEXT_CHARS || old === id) break;
+            if (this.chars <= PART_TEXT_CHARS || old === key) break;
             this.texts.delete(old);
             this.chars -= t.length;
         }
@@ -524,15 +553,16 @@ function carries(ctx: Context, c: HeldCall, group: string[]): boolean {
         ctx.intact.set(c.seq, intact);
     }
     if (!intact) return false;
+    const source: BlockSource = c.component === "history_summarizer" ? "summarizer" : "delivered";
     return group.some((alt) => {
         if (alt.length === 0) return false;
         // Rule wording can span two parts, so a rule word is searched in the rebuilt body.
         if (alt.includes("\n") || RULE_WORDS.has(alt.toLowerCase())) {
             const b = rebuildRequest(ref, parts);
-            return b !== null && carriesLiteral(statementContext(bodyText(b)), alt);
+            return b !== null && carriesLiteral(statementContext(bodyText(b), source), alt);
         }
         return ref.parts.some((id) => {
-            const t = ctx.partTexts.get(id, () => parts.get(id));
+            const t = ctx.partTexts.get(id, () => parts.get(id), source);
             return t !== null && t.length > 0 && carriesLiteral(t, alt);
         });
     });

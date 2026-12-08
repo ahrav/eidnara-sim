@@ -1323,7 +1323,7 @@ const NUMBERED_PROBES = [
     probe(
         "numbered_block",
         "crates/daemon/src/lib.rs",
-        "canonical_memory::session_row_handle\\(cfg\\.memory_numbered_block, &binding\\.harness\\)",
+        "read_project_memory_with\\(\\s*&self\\.kernel,\\s*&binding\\.kernel_project,\\s*session_id,\\s*cfg\\.memory_budget_tokens,\\s*canonical_memory::session_row_handle\\(cfg\\.memory_numbered_block, &binding\\.harness\\)",
     ),
     probe("numbered_block", CANONICAL, "Some\\(Harness::Pi \\| Harness::OpenCode\\) => true,"),
     probe(
@@ -1346,7 +1346,7 @@ const NUMBERED_NOTES: VariantRecord["notes"] = {
     block_closing_sentence:
         "crates/daemon/src/memory_render.rs render_delivered_memory_block_with renders the rows through render_block with project_memory_note(handle) as its note, which render_block writes on its own line before `</project-memory>`: PROJECT_MEMORY_NOTE under object ids, and under numbers NUMBERED_PROJECT_MEMORY_NOTE, which is PROJECT_MEMORY_NOTE and one more sentence; crates/daemon/src/m0_compose.rs composes the session's block through it with the session's row handle and charges that handle's frame (delivered_memory_frame_for) to the memory budget",
     numbered_block:
-        "crates/daemon/src/config.rs sets memory_numbered_block from the build's constant NUMBERED_BLOCK (true; no tier sets it); crates/daemon/src/lib.rs reads each pass's block with the handle of canonical_memory::session_row_handle, which crates/daemon/src/canonical_memory.rs answers with RowHandle::Number for a Pi or OpenCode binding; crates/daemon/src/memory_render.rs then opens each line that carries a handle (every line but a `NAMED_FILES` and an `ALSO_IN_MEMORY` line, line_carries_handle) with `<n>: `, counting from 1 in the block's order, and closes the block with NUMBERED_PROJECT_MEMORY_NOTE",
+        "crates/daemon/src/config.rs sets memory_numbered_block from the build's constant NUMBERED_BLOCK (true; no tier sets it); crates/daemon/src/lib.rs project_memory_read reads each pass's block through canonical_memory::read_project_memory_with with the handle of canonical_memory::session_row_handle, and project_facts_read gives the summarizer's read_project_facts the same handle; which crates/daemon/src/canonical_memory.rs answers with RowHandle::Number for a Pi or OpenCode binding; crates/daemon/src/memory_render.rs then opens each line that carries a handle (every line but a `NAMED_FILES` and an `ALSO_IN_MEMORY` line, line_carries_handle) with `<n>: `, counting from 1 in the block's order, and closes the block with NUMBERED_PROJECT_MEMORY_NOTE",
 };
 
 /**

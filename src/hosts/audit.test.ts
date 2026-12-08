@@ -122,6 +122,23 @@ test("a changed source whose probes hold asks for a reading of exactly the chang
     expect(renderAudit({ ...report, verdict: "broken" }, "eval/c8")).toContain(
         "revise the variants of the eval/c8 entry of AUDITED_BUILDS",
     );
+    // A table other than the build's own registers the candidate with that table.
+    const table = renderAudit(report, "eval/w15", "NUMBERED_BLOCK_VARIANTS");
+    expect(table).toContain(
+        "register the candidate in src/hosts/profiles.ts as a new entry of AUDITED_BUILDS, under its own label with variants NUMBERED_BLOCK_VARIANTS:",
+    );
+    expect(table).toContain(
+        `git --no-replace-objects -C ${r.dir} diff ${audited} ${candidate} -- fixture.rs`,
+    );
+    const broken = renderAudit(
+        { ...report, verdict: "broken" },
+        "eval/w15",
+        "NUMBERED_BLOCK_VARIANTS",
+    );
+    expect(broken).toContain(
+        "A probe fails: revise NUMBERED_BLOCK_VARIANTS in src/hosts/profiles.ts before a candidate registers with it.",
+    );
+    expect([table, broken].map((t) => t.includes("eval/w15 entry"))).toEqual([false, false]);
 });
 
 test("a probe that reads differently at the candidate, or a removed file, breaks the table", () => {
