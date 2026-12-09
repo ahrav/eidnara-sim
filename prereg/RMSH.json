@@ -1,7 +1,7 @@
 {
     "schema": "sim-qualification/v1",
     "id": "RMSH",
-    "revision": 1,
+    "revision": 2,
     "frozen": true,
     "tier": "S",
     "tier_preregistration_sha256": "2a9773e79ed87853d02a758ae1cadf817871fefd98e3577de2dada71e0858d5e",
@@ -63,5 +63,21 @@
             "eidnara": 250
         }
     },
-    "claim": "descriptive"
+    "claim": "descriptive",
+    "builds": {
+        "current": {
+            "label": "rsw-mem1/half",
+            "commit": "30f4425ec2f11e63ca5257256a860758e3712940"
+        },
+        "reference": {
+            "label": "eval/w15",
+            "commit": "5820ee202cc993d0e7ab810ab5487a4c3863a9e5"
+        },
+        "contrasts": [
+            [
+                "eidnara",
+                "eidnara"
+            ]
+        ]
+    }
 }

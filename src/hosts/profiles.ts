@@ -1425,6 +1425,11 @@ export const AUDITED_BUILDS: readonly [AuditedBuild, ...AuditedBuild[]] = [
         variants: DAEMON_VARIANTS,
     },
     {
+        commit: "30f4425ec2f11e63ca5257256a860758e3712940",
+        label: "rsw-mem1/half",
+        variants: NUMBERED_BLOCK_VARIANTS,
+    },
+    {
         commit: "26fa24760dd5544b037fc1515ef889e0e647e9be",
         label: "eval/wM",
         variants: WM_VARIANTS,

@@ -706,6 +706,10 @@ the revision and build it replaces, whose runs measured the same seeds.
 
 | Registration | Revision | Digest | Current build | Reference build | Seed and `scenario_hash` |
 |---|---|---|---|---|---|
+| RMS | 2 | `5b460e35` | `rsw-mem1/half` `30f4425ec` | `eval/w15` | 110 `a5bd9baa`, 111 `35200e9c`, 112 `bbbac7ae` |
+| RMSH | 2 | `7e3ade5c` | `rsw-mem1/half` `30f4425ec` | `eval/w15` | 618 `fd51c48a`, 620 `5f4033cb` |
+| RMP | 2 | `92173af0` | `rsw-mem1/half` `30f4425ec` | `eval/w15` | 223 `bfb8ff62` |
+| RMPH | 2 | `390cf187` | `rsw-mem1/half` `30f4425ec` | `eval/w15` | 622 `5242cbd6` |
 | RMS | 1 | `2efb560c` | none | none | 110 `591f2709`, 111 `aac8324c`, 112 `01a0af21` |
 | RMSH | 1 | `0c4592c7` | none | none | 618 `4c353759`, 620 `62fa8343` |
 | RMM | 1 | `545d1faa` | none | none | 218 `0873c144`, 220 `b4e4ce52`, 221 `c439e3af`, 222 `8f9b6741` |

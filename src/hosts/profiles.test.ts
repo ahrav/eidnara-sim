@@ -164,6 +164,7 @@ test("source capture is consented on every arm the c8 comparison contrasts with 
 test("the registered builds are the w15, wM and w9 builds, the main commit, the w4 and w3 builds, the two w2 builds, and the c8 reference with the legacy fixture", () => {
     expect(AUDITED_BUILDS.map((b) => b.label)).toEqual([
         "eval/w15",
+        "rsw-mem1/half",
         "eval/wM",
         "eval/w9",
         "main-ea12bff2a",
@@ -175,8 +176,10 @@ test("the registered builds are the w15, wM and w9 builds, the main commit, the 
     ]);
     expect(new Set(AUDITED_BUILDS.map((b) => b.commit)).size).toBe(AUDITED_BUILDS.length);
     for (const b of AUDITED_BUILDS) expect(b.commit).toMatch(/^[0-9a-f]{40}$/);
-    const [w15, wM, w9, main, w4, w3, w2, first, c8] = AUDITED_BUILDS;
-    if (!wM || !w9 || !main || !w4 || !w3)
+    const [w15, wM, w9, main, w4, w3, w2, first, c8] = AUDITED_BUILDS.filter(
+        (b) => !b.label.startsWith("rsw-mem1/"),
+    );
+    if (!w15 || !wM || !w9 || !main || !w4 || !w3)
         throw new Error("the wM, w9, main, w4, and w3 builds are registered");
     // The current build is the w15 build; the wM and w9 builds keep their commits and tables.
     expect(AUDITED_EIDNARA).toBe(w15.commit);
@@ -461,7 +464,9 @@ test("the w15 build adds the block-order judging to the wM table, with the liven
             "crates/host-runtime/src/model_execution/opencode.rs",
         ]);
     }
-    for (const earlier of AUDITED_BUILDS.slice(1)) {
+    for (const earlier of AUDITED_BUILDS.filter(
+        (b) => b.variants !== DAEMON_VARIANTS && !b.label.startsWith("rsw-mem1/"),
+    )) {
         for (const record of Object.values(earlier.variants)) {
             expect(record.block_order_judging).toBe(false);
             expect(of(record)).toEqual([false]);
