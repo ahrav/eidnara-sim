@@ -165,6 +165,7 @@ test("the registered builds are the w15, wM and w9 builds, the main commit, the 
     expect(AUDITED_BUILDS.map((b) => b.label)).toEqual([
         "eval/w15",
         "rsw-mem1/half",
+        "rsw-mem1/final",
         "eval/wM",
         "eval/w9",
         "main-ea12bff2a",

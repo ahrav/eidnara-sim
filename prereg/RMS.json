@@ -1,7 +1,7 @@
 {
     "schema": "sim-qualification/v1",
     "id": "RMS",
-    "revision": 2,
+    "revision": 3,
     "frozen": true,
     "tier": "S",
     "tier_preregistration_sha256": "2a9773e79ed87853d02a758ae1cadf817871fefd98e3577de2dada71e0858d5e",
@@ -72,8 +72,8 @@
     "claim": "descriptive",
     "builds": {
         "current": {
-            "label": "rsw-mem1/half",
-            "commit": "30f4425ec2f11e63ca5257256a860758e3712940"
+            "label": "rsw-mem1/final",
+            "commit": "7f06f66a89024b70458d8736647e38938ccb2582"
         },
         "reference": {
             "label": "eval/w15",

@@ -706,6 +706,8 @@ the revision and build it replaces, whose runs measured the same seeds.
 
 | Registration | Revision | Digest | Current build | Reference build | Seed and `scenario_hash` |
 |---|---|---|---|---|---|
+| RMS | 3 | `59644b7a` | `rsw-mem1/final` `7f06f66a8` new campaign over revision 2 (rsw-mem1/half 30f4425ec2f11e63ca5257256a860758e3712940) | `eval/w15` | 110 `2eb2be7f`, 111 `39d03f2b`, 112 `8e706b6f` |
+| RMSH | 3 | `03a93e62` | `rsw-mem1/final` `7f06f66a8` new campaign over revision 2 (rsw-mem1/half 30f4425ec2f11e63ca5257256a860758e3712940) | `eval/w15` | 618 `a6122014`, 620 `f4eedda0` |
 | RMS | 2 | `5b460e35` | `rsw-mem1/half` `30f4425ec` | `eval/w15` | 110 `a5bd9baa`, 111 `35200e9c`, 112 `bbbac7ae` |
 | RMSH | 2 | `7e3ade5c` | `rsw-mem1/half` `30f4425ec` | `eval/w15` | 618 `fd51c48a`, 620 `5f4033cb` |
 | RMP | 2 | `92173af0` | `rsw-mem1/half` `30f4425ec` | `eval/w15` | 223 `bfb8ff62` |

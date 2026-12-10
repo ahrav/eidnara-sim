@@ -1430,6 +1430,11 @@ export const AUDITED_BUILDS: readonly [AuditedBuild, ...AuditedBuild[]] = [
         variants: NUMBERED_BLOCK_VARIANTS,
     },
     {
+        commit: "7f06f66a89024b70458d8736647e38938ccb2582",
+        label: "rsw-mem1/final",
+        variants: NUMBERED_BLOCK_VARIANTS,
+    },
+    {
         commit: "26fa24760dd5544b037fc1515ef889e0e647e9be",
         label: "eval/wM",
         variants: WM_VARIANTS,
