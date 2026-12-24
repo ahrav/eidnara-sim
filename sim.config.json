@@ -8,7 +8,7 @@
         "aws_profile": "bw-bedrock",
         "region": "us-west-2"
     },
-    "agent_model": "global.anthropic.claude-opus-5-5",
+    "agent_model": "global.anthropic.claude-opus-5-6",
     "toolchain": {
         "bin": [
             "/local/home/ahrav/.cargo/bin",

@@ -136,10 +136,11 @@ call reads or writes the cache. A cache read costs 0.05 of the input rate
 in `v2` and 0.1 in `v1`, so a caching-on run takes `v2` or `v3`; the
 registered condition and side models select the table, whatever tokens
 the run records. A caching-on run names only models its table holds
-rates for: Opus 5.5 through the global inference profile, which the
-default rates are, and under `v3` the registered Haiku 5.5. A run whose
+rates for: Opus 5.5 or Opus 5.6 through the global inference profile, whose
+five rates are the default rates (the bulk file published
+2026-12-22T18:22:39Z gives the two models equal rates), and under `v3` the registered Haiku 5.5. A run whose
 agent models, `--side-model`, or registered side models include any other
-model, or Opus 5.5 under another inference profile, is refused before its
+model, or Opus 5.5 or 5.6 under another inference profile, is refused before its
 manifest is written (`runPriceTable`, `pricedByCachedTable`). Every table
 prices every record, the harness's own callers included. Under `v1` and
 `v2` the user simulator and the P7 judge, which run on other models with

@@ -165,8 +165,9 @@ HTTP 400: ``temperature` may only be set to 1 when thinking is enabled`, and,
 with the temperature removed, `"thinking.type.enabled" is not supported for
 this model`. A direct `aws bedrock-runtime converse` call with
 `temperature: 0` returned ``temperature` is deprecated for this model` from
-both Haiku 5.5 and Opus 5.5. For a request whose model id names a Claude 5.5
-model, the gateway removes `inferenceConfig.temperature` and an
+both Haiku 5.5 and Opus 5.5, and on 24 December 2026 Opus 5.6 refused both
+fields with the same two texts. For a request whose model id names a Claude 5.5
+model or Claude Opus 5.6, the gateway removes `inferenceConfig.temperature` and an
 `additionalModelRequestFields.thinking` of type `enabled` before forwarding
 and records the removed values in `stripped`, so the model samples with its
 defaults and each changed call is visible. Requests to every other model pass

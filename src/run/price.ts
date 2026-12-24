@@ -122,12 +122,13 @@ export function priceTableFor(caching: PromptCaching, sideModels?: SideModelIds)
 
 /**
  * Whether the table of a caching-on run with `sideModels` holds `model`'s rates. The default
- * rates are those of Claude Opus 5.5 through the global inference profile; the in-Region
+ * rates are those of Claude Opus 5.5 and Claude Opus 5.6 through the global inference profile, which
+ * the AWS price list of 2026-12-22 gives the same five rates; the in-Region
  * profiles cost 10% more, and every other model has rates of its own, which the table holds for
  * a registered side model it lists (`priceTableFor`).
  */
 export const pricedByCachedTable = (model: string, sideModels?: SideModelIds): boolean =>
-    /^global\.anthropic\.claude-opus-5-5(-v\d+(:\d+)?)?$/.test(model) ||
+    /^global\.anthropic\.claude-opus-5-[56](-v\d+(:\d+)?)?$/.test(model) ||
     Object.hasOwn(priceTableFor("on", sideModels).models ?? {}, model);
 
 /** The token counts of one call record that a price applies to. */

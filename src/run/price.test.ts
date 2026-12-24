@@ -39,11 +39,14 @@ test("a caching-off run keeps the v1 table and a caching-on run takes the Opus 5
     });
 });
 
-test("the cached table prices Claude Opus 5.5 through the global profile and no other model", () => {
+test("the cached table prices Claude Opus 5.5 and 5.6 through the global profile and no other model", () => {
     expect(pricedByCachedTable("global.anthropic.claude-opus-5-5")).toBe(true);
     expect(pricedByCachedTable("global.anthropic.claude-opus-5-5-v1:0")).toBe(true);
+    expect(pricedByCachedTable("global.anthropic.claude-opus-5-6")).toBe(true);
     for (const other of [
         "us.anthropic.claude-opus-5-5",
+        "us.anthropic.claude-opus-5-6",
+        "global.anthropic.claude-opus-5-7",
         "anthropic.claude-opus-5-5",
         "global.anthropic.claude-opus-5-50",
         "global.anthropic.claude-opus-5-5x",

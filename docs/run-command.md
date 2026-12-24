@@ -155,8 +155,8 @@ also carry these optional sections and fields:
   lists (`docs/hosts.md`, Prompt
   caching; `docs/report.md`, Cost). A caching-on run names only models its
   table holds rates for, so it refuses a `--models` entry or a
-  `--side-model` other than Claude Opus 5.5 through the global inference
-  profile, the model of the default rates, or a registered side model with
+  `--side-model` other than Claude Opus 5.5 or 5.6 through the global inference
+  profile, the models of the default rates, or a registered side model with
   rates of its own in `v3`. The
   field is part of the registration's hash.
   Every registration through W2S2H names none, so its hash, its requests,
@@ -172,7 +172,7 @@ also carry these optional sections and fields:
   Eidnara configuration, `docs/hosts.md`). Under
   `prompt_caching: "on"` the model must have rates in the table the run
   records: `global.anthropic.claude-haiku-5-5` selects the `v3` table,
-  which prices each call at its model's rates, and Claude Opus 5.5 through
+  which prices each call at its model's rates, and Claude Opus 5.5 or 5.6 through
   the global inference profile keeps `v2`; the validator refuses any other
   id, an unknown role, and an id that is empty or carries a provider
   prefix. Under `off` the `v1` table holds one set of rates for every

@@ -2710,7 +2710,7 @@ describe("every request yields one record", () => {
         expect(gateway.inFlight).toBe(0);
     });
 
-    test("a Claude 5.5 request loses temperature and enabled thinking, recorded; other models keep both", async () => {
+    test("a Claude 5.5 or Opus 5.6 request loses temperature and enabled thinking, recorded; other models keep both", async () => {
         const seen: unknown[] = [];
         const upstream = scriptedUpstream();
         const recording: Upstream = {
@@ -2733,6 +2733,7 @@ describe("every request yields one record", () => {
         };
         await hostCall(url, agent, 2_000, undefined, opus);
         await hostCall(url, body, 2_000, undefined, "us.anthropic.claude-haiku-4-5-20251001-v1:0");
+        await hostCall(url, body, 2_000, undefined, "global.anthropic.claude-opus-5-6");
         const forwarded = seen as {
             inferenceConfig?: unknown;
             additionalModelRequestFields?: unknown;
@@ -2744,6 +2745,7 @@ describe("every request yields one record", () => {
                 { temperature: 0, maxTokens: 64 },
                 { thinking: { type: "enabled", budget_tokens: 1024 } },
             ],
+            [{ maxTokens: 64 }, {}],
         ]);
         expect(records.records.map((r) => r.stripped)).toEqual([
             {
@@ -2752,6 +2754,10 @@ describe("every request yields one record", () => {
             },
             undefined,
             undefined,
+            {
+                "inferenceConfig.temperature": 0,
+                "additionalModelRequestFields.thinking": { type: "enabled", budget_tokens: 1024 },
+            },
         ]);
     });
 
