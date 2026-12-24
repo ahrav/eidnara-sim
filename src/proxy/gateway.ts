@@ -179,17 +179,17 @@ export const BACKGROUND = new Set<string>([
     "block_order_judging",
 ]);
 
-const CLAUDE_5_5 = /anthropic\.claude-(opus|sonnet|haiku)-5-5/;
+const ADAPTIVE_ONLY = /anthropic\.claude-(?:(?:opus|sonnet|haiku)-5-5|opus-5-6)/;
 
 /**
- * Removes the sampling fields Claude 5.5 models on Bedrock refuse: any `temperature`, and
+ * Removes the sampling fields Claude 5.5 models and Claude Opus 5.6 refuse on Bedrock: any `temperature`, and
  * `thinking` of type `enabled`. Returns the removed values keyed by field path.
  */
 export function stripUnsupported(
     model: string,
     body: ConverseBody,
 ): Record<string, unknown> | undefined {
-    if (!CLAUDE_5_5.test(model)) return undefined;
+    if (!ADAPTIVE_ONLY.test(model)) return undefined;
     const removed: Record<string, unknown> = {};
     const inference = body.inferenceConfig as { temperature?: number } | undefined;
     if (inference?.temperature !== undefined) {
